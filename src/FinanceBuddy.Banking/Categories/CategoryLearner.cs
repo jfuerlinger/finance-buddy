@@ -84,9 +84,10 @@ public sealed class CategoryLearner
         if (a.Intermediary is not null)
             return text;
 
-        var samePartner = a.Account is not null && a.Account == b.Account || a.PartnerName != "" && a.PartnerName == b.PartnerName;
-        // Der Name steht meist vorne, danach folgen Filiale oder Ort.
-        var partner = samePartner ? 1 : Overlap(a.Partner, b.Partner, (word, position) => _partnerWeights.GetValueOrDefault(word, 1) / (position + 1));
+        var partner = a.PartnerName != "" && a.PartnerName == b.PartnerName ? 1
+            : a.Account is not null && b.Account is not null ? (a.Account == b.Account ? 1 : 0) // Ähnliche Namen sind hier verschiedene Personen.
+            // Der Name des Händlers steht meist vorne, danach folgen Filiale oder Ort.
+            : Overlap(a.Partner, b.Partner, (word, position) => _partnerWeights.GetValueOrDefault(word, 1) / Math.Pow(position + 1, 2));
         return PartnerShare * partner + (1 - PartnerShare) * text;
     }
 

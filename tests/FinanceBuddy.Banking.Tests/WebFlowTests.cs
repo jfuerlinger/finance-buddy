@@ -9,16 +9,19 @@ namespace FinanceBuddy.Banking.Tests;
 public sealed class WebFlowTests : IDisposable
 {
     private readonly TempFolder _folder = new();
+    private readonly TestDatabase _database = new();
     private readonly WebApplicationFactory<Program> _factory;
 
     public WebFlowTests() => _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
         .UseSetting("Storage:Folder", _folder.Path)
+        .UseSetting("ConnectionStrings:financebuddy", _database.ConnectionString)
         .UseSetting("EnableBanking:UseDemoBank", "true"));
 
     public void Dispose()
     {
         _factory.Dispose();
         _folder.Dispose();
+        _database.Dispose();
     }
 
     private HttpClient CreateBrowser() => _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost:7443") });
@@ -103,5 +106,29 @@ public sealed class WebFlowTests : IDisposable
         var response = await browser.PostAsync("/sync", null);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Ohne_Datenbank_kommt_eine_verstaendliche_Meldung_ohne_Zugangsdaten()
+    {
+        using var factory = _factory.WithWebHostBuilder(host => host
+            .UseSetting("ConnectionStrings:financebuddy", "Host=127.0.0.1;Port=1;Username=u;Password=streng-geheim"));
+
+        var response = await factory.CreateClient().GetAsync("/accounts");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Datenbank", body);
+        Assert.DoesNotContain("streng-geheim", body);
+    }
+
+    [Fact]
+    public async Task Vorhandene_SQLite_Datei_wird_beim_Start_uebernommen()
+    {
+        SqliteFile.CreateV1(_folder.File("demo.db"));
+
+        var account = Assert.Single(await AccountsAsync(CreateBrowser()));
+
+        Assert.Equal("Testbank", account.GetProperty("bank").GetString());
     }
 }

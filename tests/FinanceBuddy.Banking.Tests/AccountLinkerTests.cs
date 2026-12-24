@@ -6,7 +6,7 @@ public sealed class AccountLinkerTests : IDisposable
     private const string Banks = """{"aspsps":[{"name":"N26","country":"DE","maximum_consent_validity":7776000,"beta":false}]}""";
     private const string Started = """{"url":"https://bank.example/login","authorization_id":"a1"}""";
 
-    private readonly TempFolder _folder = new();
+    private readonly TestDatabase _database = new();
     private readonly BankingStore _store;
     private readonly ScriptedHandler _http = new();
     private readonly AccountLinker _linker;
@@ -14,7 +14,7 @@ public sealed class AccountLinkerTests : IDisposable
 
     public AccountLinkerTests()
     {
-        _store = new BankingStore(_folder.File("test.db"));
+        _store = _database.OpenStore();
         _store.SavePeople([Sample.Anna, Sample.Ben]);
         _linker = new AccountLinker(
             applicationId => { _usedApplications.Add(applicationId); return _http.CreateClient(); }, _store, new FakeClock(Sample.Now));
@@ -23,7 +23,7 @@ public sealed class AccountLinkerTests : IDisposable
     public void Dispose()
     {
         _store.Dispose();
-        _folder.Dispose();
+        _database.Dispose();
     }
 
     private string SentState() =>
@@ -92,7 +92,7 @@ public sealed class AccountLinkerTests : IDisposable
     [Fact]
     public async Task Ohne_Person_reicht_die_einzige_eingerichtete()
     {
-        using var store = new BankingStore(_folder.File("eine.db"));
+        using var store = _database.OpenStore("eine");
         store.SavePeople([Sample.Anna]);
         _http.Reply(Banks).Reply(Started);
 

@@ -1,4 +1,5 @@
 using FinanceBuddy.Banking.Analysis;
+using FinanceBuddy.Banking.Categories;
 
 namespace FinanceBuddy.Banking.Tests;
 
@@ -70,6 +71,33 @@ public sealed class AnalysisTests
     }
 
     [Fact]
+    public void Kategorien_mit_eigener_Zeile_fuer_den_Rest()
+    {
+        var food = new AssignedCategory(new Category(1, "Lebensmittel"));
+        Entry[] entries =
+        [
+            Item(-1000, "2026-12-01", "Bäcker") with { Category = food },
+            Item(-3000, "2026-11-02") with { Category = food },
+            Item(-500, "2026-12-02", "Kino"),
+        ];
+
+        var categories = Statistics.ByCategory(entries, Months, "EUR", EntryKind.Expense, "Ohne Kategorie");
+
+        Assert.Equal([("Lebensmittel", 2, -4000L), ("Ohne Kategorie", 1, -500L)], categories.Select(c => (c.Name, c.Count, c.SumMinor)));
+    }
+
+    [Fact]
+    public void Filter_nach_Kategorie()
+    {
+        var food = Item(-1000, "2026-12-01") with { Category = new AssignedCategory(new Category(1, "Lebensmittel")) };
+        var open = Item(-1000, "2026-12-01");
+        var transfer = Item(-1000, "2026-12-01", transfer: true);
+
+        Assert.Equal([food], new[] { food, open, transfer }.Where(new EntryFilter(CategoryId: 1).Matches));
+        Assert.Equal([open], new[] { food, open, transfer }.Where(new EntryFilter(Uncategorized: true).Matches));
+    }
+
+    [Fact]
     public void Saldo_wird_vom_letzten_Stand_zurueckgerechnet()
     {
         Entry[] entries = [Item(-500, "2026-12-24"), Item(2000, "2026-12-22"), Item(-100, "2026-12-24", status: "PDNG")];
@@ -123,8 +151,8 @@ public sealed class AnalysisTests
     [Fact]
     public void Ueberweisung_im_Haushalt_ist_auch_in_der_Ansicht_einer_Person_eine_Umbuchung()
     {
-        using var folder = new TempFolder();
-        using var store = new BankingStore(folder.File("test.db"));
+        using var database = new TestDatabase();
+        using var store = database.OpenStore();
         store.SavePeople([Sample.Anna, Sample.Ben]);
         Link("app-anna", "hash-1", "AT611904300234573201");
         Link("app-ben", "hash-2", "DE89370400440532013000");

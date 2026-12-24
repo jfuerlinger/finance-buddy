@@ -41,8 +41,9 @@
                     <th scope="row" class="entries__partner">
                         <a class="entry__open body-strong ellipsis" href="@Href(entry)">@entry.Partner</a>
                         <span class="sf-namecell__meta caption ellipsis">
+                            <span class="entries__accountnote">@(ShowAccount && entry.Category is { } known ? known.Category.Name + " · " : null)</span>
                             @entry.Transaction.Description?.Replace('\n', ' ')
-                            <span class="entries__accountnote">@(ShowAccount ? "· " + (entry.Category?.Category.Name ?? entry.Account.Name ?? entry.Account.BankName) : null)</span>
+                            <span class="entries__accountnote">@(ShowAccount ? "· " + (entry.Account.Name ?? entry.Account.BankName) : null)</span>
                         </span>
                     </th>
                     @if (ShowAccount)

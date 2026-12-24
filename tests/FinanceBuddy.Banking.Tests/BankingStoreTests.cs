@@ -1,22 +1,20 @@
-using Microsoft.Data.Sqlite;
-
 namespace FinanceBuddy.Banking.Tests;
 
 public sealed class BankingStoreTests : IDisposable
 {
-    private readonly TempFolder _folder = new();
+    private readonly TestDatabase _database = new();
     private readonly BankingStore _store;
 
     public BankingStoreTests()
     {
-        _store = new BankingStore(_folder.File("test.db"));
+        _store = _database.OpenStore();
         _store.SavePeople([Sample.Anna, Sample.Ben]);
     }
 
     public void Dispose()
     {
         _store.Dispose();
-        _folder.Dispose();
+        _database.Dispose();
     }
 
     private StoredAccount LinkAccount(string uid = "uid-1", string sessionId = "session-1", string state = "state-1", string person = "app-anna")
@@ -244,62 +242,48 @@ public sealed class BankingStoreTests : IDisposable
     }
 
     [Fact]
-    public void Datenbank_der_ersten_Version_wird_ohne_Datenverlust_erweitert()
+    public void Zweiter_Start_behaelt_die_Daten()
     {
-        var path = _folder.File("alt.db");
-        RunSql(path, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "schema-v0.sql")) + """
-            INSERT INTO connections VALUES (1, 's', 'Testbank', 'AT', 'session-1', '2027-06-22T10:00:00Z');
-            INSERT INTO accounts VALUES (1, 'hash-1', 'uid-1', 1, 'Girokonto', NULL, 'EUR', '2026-12-24T10:00:00Z');
-            INSERT INTO balances VALUES (1, 'CLAV', 'EUR', '2026-12-24T10:00:00Z', 5000, NULL);
-            INSERT INTO transactions (account_id, dedupe_key, status, booking_date, amount_minor, currency, counterparty)
-            VALUES (1, 'ref:R1|-1000EUR', 'BOOK', '2026-12-01', -1000, 'EUR', 'Supermarkt');
-            """);
+        var account = LinkAccount();
+        Save(account, null, Sample.Booked("10.00", "2026-12-01", "R1"));
 
-        using (var first = new BankingStore(path)) first.SavePeople([Sample.Anna, Sample.Ben]);
-        using var store = new BankingStore(path); // Ein zweiter Start darf nichts mehr ändern.
-        store.SavePeople([Sample.Ben, Sample.Anna]);
+        using var again = _database.OpenStore();
 
-        var account = Assert.Single(store.GetAccounts());
-        Assert.Equal(["Anna"], account.Owners);
-        Assert.Equal(("app-anna", "uid-1"), (account.ApplicationId, account.Uid));
-        Assert.Equal(5000, Assert.Single(store.GetLatestBalances(1)).AmountMinor);
-        Assert.Equal("Supermarkt", Assert.Single(store.GetTransactions(1)).Counterparty);
-        Assert.Equal(0, store.SaveFetch(1, Sample.Now, null, [], [Sample.Booked("10.00", "2026-12-01", "R1")]));
+        Assert.Single(again.GetTransactions(account.Id));
     }
 
     [Fact]
-    public void Vor_dem_Erweitern_entsteht_eine_Sicherung()
+    public void Verschiedene_Schemas_sind_getrennt()
     {
-        var path = _folder.File("alt.db");
-        RunSql(path, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "schema-v0.sql"))
-            + "INSERT INTO connections VALUES (7, 's', 'Testbank', 'AT', NULL, NULL);");
+        LinkAccount();
 
-        using (new BankingStore(path)) { }
+        using var other = _database.OpenStore("anderes");
 
-        var backup = _folder.File("alt.vor-version-1.db");
-        Assert.Equal(7, RunSql(backup, "SELECT id FROM connections"));
-        if (!OperatingSystem.IsWindows())
-            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(backup));
+        Assert.Empty(other.GetPeople());
+        Assert.Empty(other.GetAccounts());
     }
 
     [Fact]
-    public void Neue_Datenbank_braucht_keine_Sicherung() =>
-        Assert.Equal(["test.db"], Directory.GetFiles(_folder.Path).Select(Path.GetFileName));
-
-    private static long? RunSql(string path, string sql)
+    public async Task Zwei_gleichzeitige_Starts_legen_das_Schema_nur_einmal_an()
     {
-        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        return command.ExecuteScalar() as long?;
+        var stores = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => _database.OpenStore("neu"))));
+
+        foreach (var store in stores)
+        {
+            Assert.Empty(store.GetAccounts());
+            store.Dispose();
+        }
     }
 
     [Fact]
-    public void Datenbank_ist_nur_fuer_den_eigenen_Benutzer_lesbar()
+    public void Zeitpunkte_mit_Zeitzone_bleiben_derselbe_Zeitpunkt()
     {
-        if (OperatingSystem.IsWindows()) return;
+        var account = LinkAccount();
+        var vienna = new DateTimeOffset(2026, 12, 24, 11, 0, 0, TimeSpan.FromHours(1));
 
-        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_folder.File("test.db")));
+        _store.RecordFetchAttempt(account.Id, vienna);
+
+        Assert.Equal(1, _store.CountFetchAttemptsSince(account.Id, Sample.Now));
+        Assert.Equal(0, _store.CountFetchAttemptsSince(account.Id, Sample.Now.AddSeconds(1)));
     }
 }

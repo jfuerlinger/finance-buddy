@@ -3,7 +3,7 @@
 Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://finanzfluss.de/copilot): alle Konten, Umsätze und Depots an einem Ort, mit Vermögensverlauf und kategorisierten Ausgaben.
 
 > **Stand: in Arbeit.** Fertig sind der Abruf über Enable Banking und die [Oberfläche](#oberfläche) für Konten und Umsätze.
-> Kategorien, Depots und Vermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
+> [Kategorien](#kategorien) lernt Finance Buddy aus deinen Zuordnungen. Depots und Vermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
 >
 > **[Annahme]** markiert, was noch nicht bestätigt ist. Die offenen Punkte stehen gesammelt unter [Offene Entscheidungen](#offene-entscheidungen).
 
@@ -15,7 +15,7 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 | Stufe | Inhalt |
 |---|---|
 | **1. Konten** | Banken über Enable Banking verbinden, Salden und Umsätze täglich abrufen, Kontenliste und Umsatzliste mit Suche |
-| **2. Ausgaben** | Kategorien, Regeln zur automatischen Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
+| **2. Ausgaben** | Kategorien mit selbst lernender Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
 | **3. Depots** | Bestände und Buchungen automatisch abrufen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
 | **4. Vermögen** | Gesamtvermögen über die Zeit, Aufteilung nach Anlageklasse, manuelle Werte wie Bargeld oder Kredite |
 | **Später** | Zeitgewichtete Rendite, Dividendenübersicht, Budgets, Vergleich mit Indizes |
@@ -34,13 +34,9 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 | Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost startet in der Entwicklung alle Teile. Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
 | Oberfläche | Blazor, [statisch am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. Filter stehen in der Adresse. Es gibt keine dauerhafte Verbindung zum Browser, die bei jedem Neustart durch Watchtower abreißen würde. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
-| Datenbank | SQLite | Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
+| Datenbank | PostgreSQL 18, Zugriff mit [Npgsql](https://www.npgsql.org) | Vorgabe. Aspire startet sie in der Entwicklung als Container. Eigene Typen für Datum, Zeitpunkt und Dezimalzahlen, Sicherung im laufenden Betrieb. |
 | Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
-| Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien | Tests laufen ohne Bankzugang. |
-
-**Warum SQLite und nicht PostgreSQL?** Aspire könnte PostgreSQL als Container mitstarten. Das lohnt sich erst, wenn mehrere Prozesse gleichzeitig schreiben. Bis dahin gilt: Nur `FinanceBuddy.Web` öffnet die Datenbankdatei.
-
-SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort nicht in SQL sortieren oder vergleichen](https://learn.microsoft.com/ef/core/providers/sqlite/limitations). Daher gelten die Regeln unter [Datenmodell](#datenmodell).
+| Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien, Postgres über [Testcontainers](https://dotnet.testcontainers.org) | Tests laufen ohne Bankzugang, aber gegen eine echte Datenbank. Sie brauchen Docker oder in `FINANCE_BUDDY_TEST_POSTGRES` die Verbindung zu einem vorhandenen Server. |
 
 ### Oberfläche
 
@@ -50,15 +46,24 @@ Das Menü folgt dem [Project Buddy](https://github.com/jfuerlinger/project-buddy
 |---|---|
 | Übersicht | Gesamtsaldo, laufender Monat, Saldoverlauf, Einnahmen und Ausgaben je Monat, größte Ausgaben |
 | Umsätze | Suche und Filter, links die Gegenseiten mit Summe, rechts die Umsätze, darunter alle Angaben zum gewählten Umsatz |
-| Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite |
+| Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite oder Kategorie |
 | Konto | Saldo, Verlauf und letzte Umsätze eines Kontos |
-| Einstellungen | Konten verbinden und abrufen, helle oder dunkle Darstellung |
+| Einstellungen | Konten verbinden und abrufen, Kategorien verwalten, helle oder dunkle Darstellung |
 
 Ganz oben im Menü lässt sich die Person wählen, `Strg+K` oder `⌘K` öffnet die Suche. Für alle Auswertungen gilt:
 
 - Umbuchungen zwischen Konten des Haushalts und vorgemerkte Umsätze zählen nicht mit. Umbuchungen erkennt Finance Buddy an der IBAN der Gegenseite.
 - Der Saldoverlauf ist aus dem letzten Saldo und den Umsätzen zurückgerechnet. Er beginnt dort, wo für jedes Konto Umsätze vorliegen.
 - Beträge verschiedener Währungen werden nie addiert, sondern getrennt angezeigt.
+
+### Kategorien
+
+Wähle bei einem Umsatz eine Kategorie, und ähnliche Umsätze übernehmen sie sofort, auch alle künftigen. Das Lernen läuft vollständig in Finance Buddy, Kontodaten gehen an keinen fremden Dienst.
+
+- **Ähnlich** sind Umsätze derselben Richtung mit gleicher Gegenseite, gleichem Gegenkonto oder ähnlichem Namen, etwa eine andere Filiale. Wörter, die überall vorkommen, zählen wenig. Bei Zahlungsdiensten wie PayPal zählt nur der Buchungstext.
+- **Korrigieren:** Unter den ähnlichsten Beispielen entscheidet die Mehrheit der letzten fünf, bei Gleichstand das neueste. Eine einzelne Ausnahme kippt also keine gefestigte Zuordnung.
+- **Lieber offen als falsch:** Ohne ausreichend ähnliches Beispiel bleibt ein Umsatz ohne Kategorie. Der Filter „Ohne Kategorie“ zeigt, was noch fehlt.
+- Umbuchungen im Haushalt haben keine Kategorie. Vorgemerkte Umsätze zeigen nur die gelernte, weil sie bei jedem Abruf neu entstehen.
 
 ### Projektstruktur
 
@@ -89,7 +94,7 @@ flowchart LR
             Job --> Price["Kursquelle"]
             Job --> Depot["Depotquellen"]
         end
-        Core --> DB[("SQLite")]
+        Core --> DB[("PostgreSQL")]
         Bank --> DB
         Price --> DB
         Depot --> DB
@@ -218,10 +223,10 @@ erDiagram
 | `connections` | Freigabe bei einer Bank | Person, Bank, Session-ID, gültig bis, Status, letzter Abruf |
 | `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
 | `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
-| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie, `removed_at` |
+| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, `removed_at` |
 | `fetch_attempts` | Protokoll der Abrufe bei Banken und Depotanbietern, schützt vor Tageslimits und wiederholten Fehlanmeldungen | Bankfreigabe oder Depot, Zeitpunkt, Auslöser, Ergebnis (auch „wartet auf Freigabe“) |
-| `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
-| `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
+| `categories` | Kategorie | Name (eindeutig ohne Groß- und Kleinschreibung) |
+| `category_decisions` | Selbst gewählte Kategorie | Umsatz, Kategorie, Zeitpunkt |
 | `portfolios` | Depot | Name, Anbieter, Währung |
 | `securities` | Wertpapier oder Kryptowert | Kennung (ISIN, bei Kryptowerten das Symbol), Name, Anlageklasse, Währung |
 | `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
@@ -231,11 +236,13 @@ erDiagram
 
 **Regeln**
 
-- **Beträge** stehen als Ganzzahl in der kleinsten Währungseinheit (bei EUR in Cent), dazu immer die Währung. Stückzahlen und Kurse haben mehr Nachkommastellen und werden als Dezimaltext gespeichert.
-- **Zeitpunkte** stehen in UTC, Buchungstage als reines Datum.
+- **Beträge** stehen als Ganzzahl in der kleinsten Währungseinheit (bei EUR in Cent), dazu immer die Währung. Stückzahlen und Kurse haben mehr Nachkommastellen und werden als `numeric` gespeichert.
+- **Zeitpunkte** stehen in UTC (`timestamptz`), Buchungstage als reines Datum (`date`).
+- **Schemas:** Echte Daten liegen im Schema `haushalt`, die der Demobank im Schema `demo`.
+- **Änderungen** am Datenmodell sind neue SQL-Skripte in `src/FinanceBuddy.Banking/Schema`. Die Anwendung führt fehlende Skripte beim Öffnen der Datenbank aus.
 - **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
 - **Ersetzte Umsätze:** Manche Banken ersetzen eine Kartenautorisierung später durch die endgültige Buchung. Der alte Umsatz bekommt dann `removed_at` und zählt nicht mehr mit, bleibt aber nachvollziehbar.
-- **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
+- **Kategorien:** Gespeichert werden nur selbst gewählte Kategorien. Gelernte entstehen bei jedem Laden neu und überschreiben nie eine selbst gewählte.
 - **Umbuchungen** zwischen Konten des Haushalts zählen, auch von einer Person zur anderen, weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
 - **Positionen** ergeben sich aus den Depotbuchungen. `holdings` dient zur Kontrolle und springt ein, wenn ein Anbieter keine vollständigen Buchungen liefert.
 - **Vermögensverlauf:** `net_worth_items` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.
@@ -260,7 +267,8 @@ So braucht GitHub keinen Zugang zum Heimnetz. Das Compose aus `aspire publish` w
 | `CloudflareAccess__Audience` | AUD-Tag der Access-Anwendung |
 | `EnableBanking__RedirectUrl` | öffentliche Adresse mit `/callback` |
 | `EnableBanking__UseDemoBank` | `true` für erfundene Daten |
-| `Storage__Folder` | im Image `/data`, dort ein Volume einbinden |
+| `ConnectionStrings__financebuddy` | `Host=…;Database=financebuddy;Username=…;Password=…`, der Benutzer muss Schemas anlegen dürfen |
+| `Storage__Folder` | im Image `/data`, für die Schlüsseldateien und die Übernahme einer alten SQLite-Datei |
 
 Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwicklung. Die Werte je Person beschreibt [docs/enable-banking.md](docs/enable-banking.md).
 
@@ -276,10 +284,11 @@ Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwic
 
 **Daten**
 
-- **Speicherort:** Die SQLite-Datei liegt in einem eigenen Volume auf einem verschlüsselten Datenträger.
-- **Backup:** Täglich über die Backup-Funktion von SQLite, verschlüsselt auf ein zweites Gerät. Eine laufende Datenbankdatei nicht einfach kopieren. Die Wiederherstellung einmal testen, bevor echte Historie entsteht, weil Banken alte Umsätze später oft nicht mehr liefern.
+- **Speicherort:** Postgres läuft als eigener Container ohne veröffentlichten Port, mit einem Volume auf einem verschlüsselten Datenträger. Neue Hauptversionen nicht automatisch einspielen, sie brauchen eine Übernahme der Daten.
+- **Übernahme aus SQLite:** Liegt in `Storage__Folder` noch eine `finance-buddy.db` und gibt es in Postgres kein Konto, übernimmt die Anwendung alle Daten daraus. Die Datei bleibt unverändert liegen und darf weg, sobald alles stimmt.
+- **Backup:** Täglich mit `pg_dump`, verschlüsselt auf ein zweites Gerät. Das Volume einer laufenden Datenbank nicht einfach kopieren. Die Wiederherstellung einmal testen, bevor echte Historie entsteht, weil Banken alte Umsätze später oft nicht mehr liefern.
 - **Überwachung:** Die Startseite zeigt je Bank den letzten erfolgreichen Abruf, Fehler und das Ablaufdatum der Freigabe.
-- **Updates:** Vor jeder Schemaänderung entsteht automatisch ein Backup.
+- **Updates:** Eine Schemaänderung gelingt ganz oder gar nicht. Ein Backup entsteht davor nicht von selbst.
 
 ## Offene Entscheidungen
 

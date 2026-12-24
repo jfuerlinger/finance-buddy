@@ -18,12 +18,14 @@ public sealed class CloudflareAccessTests : IDisposable
     private const string Audience = "erfundene-aud";
 
     private readonly TempFolder _folder = new();
+    private readonly TestDatabase _database = new();
     private readonly RSA _rsa = RSA.Create(2048);
 
     public void Dispose()
     {
         _rsa.Dispose();
         _folder.Dispose();
+        _database.Dispose();
     }
 
     private WebApplicationFactory<Program> CreateFactory(string environment, bool configured) =>
@@ -31,6 +33,7 @@ public sealed class CloudflareAccessTests : IDisposable
         {
             host.UseEnvironment(environment)
                 .UseSetting("Storage:Folder", _folder.Path)
+                .UseSetting("ConnectionStrings:financebuddy", _database.ConnectionString)
                 .UseSetting("EnableBanking:UseDemoBank", "true");
             if (!configured) return;
 

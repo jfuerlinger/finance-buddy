@@ -30,15 +30,20 @@
         <p class="empty">Eine Kategorie wählst du beim einzelnen Umsatz. Ähnliche Umsätze übernehmen sie von selbst, und jede Korrektur verbessert die Zuordnung.</p>
     }
     <Gap />
-    <PanelHead Label="Kategorien" Hint="@($"{Format.Count(_open, "Umsatz", "Umsätze")} noch ohne Kategorie")" />
+    <PanelHead Label="Kategorien">
+        @if (_open > 0)
+        {
+            <a class="sf-btn sf-btn--quiet body panellink" href="@State.Link("/umsaetze", ("kategorie", Transactions.WithoutCategory), ("zeitraum", "alles"))">@Format.Count(_open, "Umsatz", "Umsätze") ohne Kategorie</a>
+        }
+    </PanelHead>
     <div class="sf-gridwrap">
         <table class="sf-grid categories body">
             <caption class="sr-only">Alle Kategorien</caption>
             <thead>
                 <tr>
                     <th scope="col" class="body-strong">Name</th>
-                    <th scope="col" class="body-strong">Selbst gewählt</th>
-                    <th scope="col" class="body-strong">Automatisch</th>
+                    <th scope="col" class="body-strong">Gewählt</th>
+                    <th scope="col" class="body-strong">Gelernt</th>
                 </tr>
             </thead>
             <tbody>

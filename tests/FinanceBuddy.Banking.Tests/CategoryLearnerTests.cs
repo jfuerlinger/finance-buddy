@@ -48,6 +48,12 @@ public sealed class CategoryLearnerTests
             Decide(Item("Immobilien Alt", "Miete Dezember", iban: "AT611904300234573201"), Home)));
 
     [Fact]
+    public void Aehnliche_Namen_mit_verschiedenen_Konten_sind_verschiedene_Personen() =>
+        Assert.Null(Learn(
+            Item("Maria Muster", iban: "DE89370400440532013000"),
+            Decide(Item("Maria Beispiel", iban: "AT611904300234573201"), Gifts)));
+
+    [Fact]
     public void Einnahmen_lernen_nicht_von_Ausgaben() =>
         Assert.Null(Learn(Item("Kino Wels GmbH", cents: 1000), Decide(Item("Kino Wels GmbH"), Fun)));
 

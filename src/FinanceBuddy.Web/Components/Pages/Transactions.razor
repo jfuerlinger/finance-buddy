@@ -19,7 +19,7 @@ else
         }
         <SelectField Name="konto" Label="Konto" Value="@_filter.AccountId?.ToString()" Class="field--account field--more" Options="AccountOptions" />
         <SelectField Name="art" Label="Art" Value="@State.Value("art")" Class="field--more" Options="Kinds" />
-        <SelectField Name="kategorie" Label="Kategorie" Value="@State.Value("kategorie")" Class="field--more" Options="CategoryOptions" />
+        <SelectField Name="kategorie" Label="Kategorie" Value="@State.Value("kategorie")" Class="field--account field--more" Options="CategoryOptions" />
         <InputField Name="ab" Label="Betrag ab" Value="@State.Value("ab")" Class="field--short field--more" inputmode="decimal" placeholder="0" />
         <InputField Name="max" Label="Betrag bis" Value="@State.Value("max")" Class="field--short field--more" inputmode="decimal" placeholder="∞" />
         <SelectField Name="sort" Label="Reihenfolge" Value="@State.Value("sort")" Class="field--more" Options="@([("", "Neueste zuerst"), (ByAmount, "Größte zuerst")])" />
