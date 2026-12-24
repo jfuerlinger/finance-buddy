@@ -5,7 +5,15 @@ var builder = DistributedApplication.CreateBuilder(args);
 // Ohne Einstellung läuft die Demobank mit erfundenen Daten. Für das echte Konto siehe docs/enable-banking.md.
 var useDemoBank = builder.Configuration.GetValue("EnableBanking:UseDemoBank", true);
 
+// Version vor dem Volume festlegen: Eine neue Hauptversion von Postgres kann die vorhandenen Daten nicht lesen.
+var database = builder.AddPostgres("postgres")
+    .WithImageTag("18.3")
+    .WithDataVolume("finance-buddy-postgres")
+    .AddDatabase("financebuddy");
+
 var web = builder.AddDotnetProject("web", "../FinanceBuddy.Web/FinanceBuddy.Web.csproj")
+    .WithReference(database)
+    .WaitFor(database)
     .WithEnvironment("EnableBanking__UseDemoBank", useDemoBank ? "true" : "false")
     .WithHttpCommand("/sync", "Jetzt abrufen");
 

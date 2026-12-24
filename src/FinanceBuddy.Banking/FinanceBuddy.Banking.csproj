@@ -2,11 +2,13 @@
 
 
   <ItemGroup>
-    <EmbeddedResource Include="Schema.sql" LogicalName="Schema.sql" />
+    <EmbeddedResource Include="Schema/*.sql" LogicalName="Schema/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Nur für die einmalige Übernahme der Daten aus der Zeit vor Postgres. -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
 
 </Project>

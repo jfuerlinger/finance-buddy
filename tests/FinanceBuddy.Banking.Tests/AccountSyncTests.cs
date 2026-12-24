@@ -10,7 +10,7 @@ public sealed class AccountSyncTests : IDisposable
           "credit_debit_indicator":"DBIT","status":"BOOK","booking_date":"2026-12-20"}]}
         """;
 
-    private readonly TempFolder _folder = new();
+    private readonly TestDatabase _database = new();
     private readonly BankingStore _store;
     private readonly ScriptedHandler _http = new();
     private readonly FakeClock _clock = new(Sample.Now);
@@ -18,7 +18,7 @@ public sealed class AccountSyncTests : IDisposable
 
     public AccountSyncTests()
     {
-        _store = new BankingStore(_folder.File("test.db"));
+        _store = _database.OpenStore();
         _store.SavePeople([Sample.Anna]);
         _store.SavePendingAuthorization(new PendingAuthorization("state", new Aspsp("Testbank", "AT"), "app-anna"));
         _store.SaveSession(Sample.Session(), "state");
@@ -29,7 +29,7 @@ public sealed class AccountSyncTests : IDisposable
     public void Dispose()
     {
         _store.Dispose();
-        _folder.Dispose();
+        _database.Dispose();
     }
 
     private StoredAccount Account => Assert.Single(_store.GetAccounts());

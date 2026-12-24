@@ -8,7 +8,7 @@ public sealed class SettingsException(string message) : Exception(message);
 
 /// <param name="PrivateKeyPaths">Pfad zum privaten Schlüssel je Application ID.</param>
 public sealed record BankingSettings(
-    bool UseDemoBank, string Folder, string RedirectUrl,
+    bool UseDemoBank, string Folder, string ConnectionString, string RedirectUrl,
     IReadOnlyList<PersonSettings> People, IReadOnlyDictionary<string, string> PrivateKeyPaths)
 {
     public static BankingSettings From(IConfiguration configuration)
@@ -22,6 +22,8 @@ public sealed record BankingSettings(
         return new BankingSettings(
             useDemoBank,
             folder,
+            Value(configuration, "ConnectionStrings:financebuddy")
+                ?? throw new SettingsException("ConnectionStrings:financebuddy fehlt, die Verbindung zur Postgres-Datenbank. Siehe README.md."),
             Value(configuration, "EnableBanking:RedirectUrl") ?? "https://localhost:7443/callback",
             useDemoBank ? DemoBankHandler.People : [.. configured.Select(p => p.Person)],
             configured.ToDictionary(p => p.Person.ApplicationId, p => p.KeyPath));
@@ -50,17 +52,23 @@ public sealed record BankingSettings(
         return people;
     }
 
-    /// <summary>Die Demobank bekommt eine eigene Datei, damit erfundene und echte Daten getrennt bleiben.</summary>
-    public BankingStore OpenStore()
+    /// <summary>Die Demobank bekommt ein eigenes Schema, damit erfundene und echte Daten getrennt bleiben.</summary>
+    public BankingStore OpenStore(ILogger<BankingStore> logger)
     {
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(Folder);
-        else
-            Directory.CreateDirectory(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
-        var store = new BankingStore(Path.Combine(Folder, UseDemoBank ? "demo.db" : "finance-buddy.db"));
-        store.SavePeople(People);
-        return store;
+        var store = new BankingStore(ConnectionString, UseDemoBank ? "demo" : "haushalt");
+        try
+        {
+            // Datei aus der Zeit vor Postgres.
+            if (store.ImportSqlite(Path.Combine(Folder, UseDemoBank ? "demo.db" : "finance-buddy.db")) is { } imported)
+                logger.LogInformation("Daten aus der bisherigen SQLite-Datei übernommen, {Count} Umsätze.", imported);
+            store.SavePeople(People);
+            return store;
+        }
+        catch
+        {
+            store.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Für Abfragen, die keiner Person gehören, etwa die Liste der Banken.</summary>

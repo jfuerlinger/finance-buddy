@@ -8,6 +8,7 @@ namespace FinanceBuddy.Banking.Tests;
 public sealed class WebPageTests : IDisposable
 {
     private readonly TempFolder _folder = new();
+    private readonly TestDatabase _database = new();
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _browser;
 
@@ -15,6 +16,7 @@ public sealed class WebPageTests : IDisposable
     {
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
             .UseSetting("Storage:Folder", _folder.Path)
+            .UseSetting("ConnectionStrings:financebuddy", _database.ConnectionString)
             .UseSetting("EnableBanking:UseDemoBank", "true"));
         _browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost:7443") });
         _browser.DefaultRequestHeaders.Accept.ParseAdd("text/html");
@@ -24,6 +26,7 @@ public sealed class WebPageTests : IDisposable
     {
         _factory.Dispose();
         _folder.Dispose();
+        _database.Dispose();
     }
 
     private Task<HttpResponseMessage> ConnectAsync(string person) =>

@@ -18,8 +18,8 @@ Das gilt auch für Issues, Pull Requests, Commit-Nachrichten und Actions-Protoko
 - **Schlüssel:** außerhalb des Projektordners, in `~/.finance-buddy/`, nur für dich lesbar (`chmod 600`).
 - **Konfiguration:** ebenfalls in `~/.finance-buddy/` oder in `.env`. Dort steht der Pfad zum Schlüssel, nicht der Schlüssel selbst. `.env.example` zeigt nur Variablennamen und Platzhalter.
 - **Aspire, lokal:** Geheimnisse als Parameter mit `secret: true` anlegen und die Werte mit `dotnet user-secrets` im AppHost speichern, nie in `appsettings*.json`.
-- **Betrieb auf Proxmox:** Schlüssel und Cloudflare-Token nur auf dem Server ablegen, nicht in Compose-Dateien oder Images.
-- **Kontodaten:** ebenfalls in `~/.finance-buddy/`. Als zweites Netz ignoriert Git im Projekt den Ordner `data/`.
+- **Betrieb auf Proxmox:** Schlüssel, Datenbank-Passwort und Cloudflare-Token nur auf dem Server ablegen, nicht in Compose-Dateien oder Images.
+- **Kontodaten:** in der Postgres-Datenbank, lokal im Docker-Volume `finance-buddy-postgres`. Das Passwort vergibt Aspire und legt es in den User Secrets ab. Als zweites Netz ignoriert Git im Projekt den Ordner `data/`.
 - **Testdaten:** immer erfunden. CSV- und CAMT-Dateien nimmt Git nur aus einem Ordner `fixtures/synthetic/` an. Erfundene IBANs bekommen die Prüfziffer `00`, die es bei echten nie gibt (zum Beispiel `AT00 1234 5678 9012 3456`). Wo die Prüfziffer stimmen muss, `AT61 1904 3002 3457 3201` oder `DE89 3704 0044 0532 0130 00` verwenden.
 
 ## Prüfung einrichten (einmal pro Klon)

@@ -7,7 +7,7 @@ public class BankingSettingsTests
 {
     private static BankingSettings Read(params (string Key, string Value)[] values) => BankingSettings.From(
         new ConfigurationBuilder().AddInMemoryCollection(
-            values.Append((Key: "Storage:Folder", Value: "/daten")).ToDictionary(v => v.Key, v => (string?)v.Value)).Build());
+            values.Append((Key: "Storage:Folder", Value: "/daten")).Append((Key: "ConnectionStrings:financebuddy", Value: "Host=db")).ToDictionary(v => v.Key, v => (string?)v.Value)).Build());
 
     [Fact]
     public void Jede_Person_hat_eigene_Anwendung_und_eigenen_Schluessel()
@@ -41,4 +41,12 @@ public class BankingSettingsTests
         Assert.Throws<SettingsException>(() => Read(
             ("EnableBanking:People:0:Name", "Anna"), ("EnableBanking:People:0:ApplicationId", "app-1"),
             ("EnableBanking:People:1:Name", name), ("EnableBanking:People:1:ApplicationId", applicationId)));
+
+    [Fact]
+    public void Ohne_Verbindung_zur_Datenbank_sagt_die_Meldung_was_fehlt()
+    {
+        var error = Assert.Throws<SettingsException>(() => BankingSettings.From(new ConfigurationBuilder().Build()));
+
+        Assert.Contains("ConnectionStrings:financebuddy", error.Message);
+    }
 }

@@ -123,8 +123,8 @@ public sealed class AnalysisTests
     [Fact]
     public void Ueberweisung_im_Haushalt_ist_auch_in_der_Ansicht_einer_Person_eine_Umbuchung()
     {
-        using var folder = new TempFolder();
-        using var store = new BankingStore(folder.File("test.db"));
+        using var database = new TestDatabase();
+        using var store = database.OpenStore();
         store.SavePeople([Sample.Anna, Sample.Ben]);
         Link("app-anna", "hash-1", "AT611904300234573201");
         Link("app-ben", "hash-2", "DE89370400440532013000");
