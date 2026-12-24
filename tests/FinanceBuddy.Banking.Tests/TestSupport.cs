@@ -47,6 +47,9 @@ public static class Sample
 {
     public static readonly DateTimeOffset Now = new(2026, 12, 24, 10, 0, 0, TimeSpan.Zero);
 
+    public static readonly PersonSettings Anna = new("Anna", "app-anna");
+    public static readonly PersonSettings Ben = new("Ben", "app-ben");
+
     public static BankSession Session(string uid = "uid-1", string sessionId = "session-1") => new(
         sessionId,
         new Aspsp("Testbank", "AT"),

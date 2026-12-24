@@ -1,8 +1,15 @@
 -- Beträge sind ganze Zahlen in der kleinsten Einheit der Währung (Euro: Cent).
 -- Zeitpunkte sind UTC im Format yyyy-MM-ddTHH:mm:ssZ, Tage im Format yyyy-MM-dd.
 
+CREATE TABLE IF NOT EXISTS people (
+    id             INTEGER PRIMARY KEY,
+    name           TEXT NOT NULL,
+    application_id TEXT NOT NULL   -- eigene Anwendung bei Enable Banking, der Schlüssel steht nie hier
+);
+
 CREATE TABLE IF NOT EXISTS connections (
     id          INTEGER PRIMARY KEY,
+    person_id   INTEGER REFERENCES people (id),  -- leer nur bei Freigaben aus der Zeit vor den Personen
     state       TEXT NOT NULL UNIQUE,
     bank_name   TEXT NOT NULL,
     country     TEXT NOT NULL,
@@ -14,11 +21,18 @@ CREATE TABLE IF NOT EXISTS accounts (
     id                  INTEGER PRIMARY KEY,
     identification_hash TEXT NOT NULL UNIQUE,  -- bleibt über mehrere Freigaben gleich
     uid                 TEXT NOT NULL,         -- gilt nur für die aktuelle Freigabe
-    connection_id       INTEGER NOT NULL REFERENCES connections (id),
+    connection_id       INTEGER NOT NULL REFERENCES connections (id),  -- die zuletzt erteilte Freigabe
     name                TEXT,
     iban                TEXT,
     currency            TEXT NOT NULL,
     last_synced_at      TEXT
+);
+
+-- Ein Gemeinschaftskonto gehört mehreren Personen und ist trotzdem nur ein Konto.
+CREATE TABLE IF NOT EXISTS account_owners (
+    account_id INTEGER NOT NULL REFERENCES accounts (id),
+    person_id  INTEGER NOT NULL REFERENCES people (id),
+    PRIMARY KEY (account_id, person_id)
 );
 
 CREATE TABLE IF NOT EXISTS balances (

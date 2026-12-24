@@ -19,9 +19,11 @@ public sealed class AccountSyncTests : IDisposable
     public AccountSyncTests()
     {
         _store = new BankingStore(_folder.File("test.db"));
-        _store.SavePendingAuthorization(new PendingAuthorization("state", new Aspsp("Testbank", "AT")));
+        _store.SavePeople([Sample.Anna]);
+        _store.SavePendingAuthorization(new PendingAuthorization("state", new Aspsp("Testbank", "AT"), "app-anna"));
         _store.SaveSession(Sample.Session(), "state");
-        _sync = new AccountSync(_http.CreateClient(), _store, _clock);
+        _sync = new AccountSync(
+            applicationId => applicationId == "app-anna" ? _http.CreateClient() : throw new InvalidOperationException(applicationId), _store, _clock);
     }
 
     public void Dispose()

@@ -10,6 +10,21 @@ var web = builder.AddDotnetProject("web", "../FinanceBuddy.Web/FinanceBuddy.Web.
     .WithHttpCommand("/sync", "Jetzt abrufen");
 
 if (!useDemoBank)
-    web.WithEnvironment("EnableBanking__ApplicationId", builder.AddParameter("enable-banking-application-id", secret: true));
+{
+    var people = builder.Configuration.GetSection("EnableBanking:People").GetChildren().ToList();
+    foreach (var person in people)
+    {
+        var target = $"EnableBanking__People__{person.Key}__";
+        web.WithEnvironment(target + "Name", person["Name"] ?? "")
+            .WithEnvironment(target + "ApplicationId", builder.AddParameterFromConfiguration(
+                $"application-id-{person.Key}", $"{person.Path}:ApplicationId", secret: true));
+        if (person["PrivateKeyPath"] is { Length: > 0 } keyPath)
+            web.WithEnvironment(target + "PrivateKeyPath", keyPath);
+    }
+
+    // Bisherige Einstellung für genau eine Person.
+    if (people.Count == 0)
+        web.WithEnvironment("EnableBanking__ApplicationId", builder.AddParameter("enable-banking-application-id", secret: true));
+}
 
 builder.Build().Run();

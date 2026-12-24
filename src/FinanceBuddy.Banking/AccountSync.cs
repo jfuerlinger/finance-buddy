@@ -5,7 +5,8 @@ public sealed record SyncResult(int NewTransactions);
 public sealed class DailyLimitException(string message) : Exception(message);
 
 /// <summary>Ruft Saldo und Umsätze eines Kontos ab und speichert sie.</summary>
-public sealed class AccountSync(EnableBankingClient client, BankingStore store, TimeProvider time)
+/// <param name="clientFor">Liefert den Client zur Application ID der Person, die das Konto freigegeben hat.</param>
+public sealed class AccountSync(Func<string, EnableBankingClient> clientFor, BankingStore store, TimeProvider time)
 {
     // Viele Banken erlauben ohne anwesenden Benutzer nur etwa vier Abrufe pro Tag.
     private const int MaxFetchesPerDay = 4;
@@ -29,8 +30,10 @@ public sealed class AccountSync(EnableBankingClient client, BankingStore store, 
                 throw new DailyLimitException(
                     $"Für dieses Konto gab es in den letzten 24 Stunden schon {MaxFetchesPerDay} Abrufe. Mehr erlauben viele Banken nicht.");
 
+            var client = clientFor(account.ApplicationId
+                ?? throw new LinkException("Dieses Konto ist noch keiner Person zugeordnet. Siehe docs/enable-banking.md."));
             store.RecordFetchAttempt(account.Id, now);
-            var (from, transactions) = await FetchTransactionsAsync(account, afterAuthorization, ct);
+            var (from, transactions) = await FetchTransactionsAsync(client, account, afterAuthorization, ct);
             var balances = await client.GetBalancesAsync(account.Uid, ct);
             return new SyncResult(store.SaveFetch(account.Id, now, from, balances, transactions));
         }
@@ -40,8 +43,8 @@ public sealed class AccountSync(EnableBankingClient client, BankingStore store, 
         }
     }
 
-    private async Task<(DateOnly? From, IReadOnlyList<Transaction> Transactions)> FetchTransactionsAsync(
-        StoredAccount account, bool fullHistory, CancellationToken ct)
+    private static async Task<(DateOnly? From, IReadOnlyList<Transaction> Transactions)> FetchTransactionsAsync(
+        EnableBankingClient client, StoredAccount account, bool fullHistory, CancellationToken ct)
     {
         if (fullHistory || account.LastSyncedAt is not { } last)
             return (null, await client.GetTransactionsAsync(account.Uid, null, FetchStrategy.Longest, ct));

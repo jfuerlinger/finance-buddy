@@ -1,24 +1,53 @@
 using FinanceBuddy.Banking;
+using FinanceBuddy.Banking.Demo;
 
 namespace FinanceBuddy.Web;
 
 /// <summary>Einstellung fehlt oder ist falsch, die Meldung sagt, was zu tun ist.</summary>
 public sealed class SettingsException(string message) : Exception(message);
 
-public sealed record BankingSettings(bool UseDemoBank, string Folder, string RedirectUrl, string? ApplicationId, string PrivateKeyPath)
+/// <param name="PrivateKeyPaths">Pfad zum privaten Schlüssel je Application ID.</param>
+public sealed record BankingSettings(
+    bool UseDemoBank, string Folder, string RedirectUrl,
+    IReadOnlyList<PersonSettings> People, IReadOnlyDictionary<string, string> PrivateKeyPaths)
 {
     public static BankingSettings From(IConfiguration configuration)
     {
         // Außerhalb des Repositorys, damit weder Schlüssel noch Kontodaten versehentlich eingecheckt werden.
         var folder = Value(configuration, "Storage:Folder")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".finance-buddy");
+        var useDemoBank = configuration.GetValue("EnableBanking:UseDemoBank", false);
+        var configured = useDemoBank ? [] : ReadPeople(configuration, folder);
 
         return new BankingSettings(
-            configuration.GetValue("EnableBanking:UseDemoBank", false),
+            useDemoBank,
             folder,
             Value(configuration, "EnableBanking:RedirectUrl") ?? "https://localhost:7443/callback",
-            Value(configuration, "EnableBanking:ApplicationId"),
-            Value(configuration, "EnableBanking:PrivateKeyPath") ?? Path.Combine(folder, "private-key.pem"));
+            useDemoBank ? DemoBankHandler.People : [.. configured.Select(p => p.Person)],
+            configured.ToDictionary(p => p.Person.ApplicationId, p => p.KeyPath));
+    }
+
+    private static List<(PersonSettings Person, string KeyPath)> ReadPeople(IConfiguration configuration, string folder)
+    {
+        var people = configuration.GetSection("EnableBanking:People").GetChildren().Select(entry =>
+        {
+            var name = Value(entry, "Name")
+                ?? throw new SettingsException($"{entry.Path}:Name fehlt. Siehe docs/enable-banking.md.");
+            var applicationId = Value(entry, "ApplicationId")
+                ?? throw new SettingsException($"{entry.Path}:ApplicationId fehlt. Siehe docs/enable-banking.md.");
+            return (new PersonSettings(name, applicationId), Value(entry, "PrivateKeyPath") ?? Path.Combine(folder, applicationId + ".pem"));
+        }).ToList();
+
+        // Bisherige Einstellung für genau eine Person.
+        if (people.Count == 0 && Value(configuration, "EnableBanking:ApplicationId") is { } single)
+            people.Add((new PersonSettings("Person 1", single),
+                Value(configuration, "EnableBanking:PrivateKeyPath") ?? Path.Combine(folder, "private-key.pem")));
+
+        if (people.DistinctBy(p => p.Item1.Name, StringComparer.OrdinalIgnoreCase).Count() < people.Count
+            || people.DistinctBy(p => p.Item1.ApplicationId).Count() < people.Count)
+            throw new SettingsException("Unter EnableBanking:People braucht jede Person einen eigenen Namen und eine eigene ApplicationId.");
+
+        return people;
     }
 
     /// <summary>Die Demobank bekommt eine eigene Datei, damit erfundene und echte Daten getrennt bleiben.</summary>
@@ -29,17 +58,24 @@ public sealed record BankingSettings(bool UseDemoBank, string Folder, string Red
         else
             Directory.CreateDirectory(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
-        return new BankingStore(Path.Combine(Folder, UseDemoBank ? "demo.db" : "finance-buddy.db"));
+        var store = new BankingStore(Path.Combine(Folder, UseDemoBank ? "demo.db" : "finance-buddy.db"));
+        store.SavePeople(People);
+        return store;
     }
 
-    public string CreateToken(TimeProvider time)
-    {
-        if (ApplicationId is null)
-            throw new SettingsException("EnableBanking:ApplicationId fehlt. Siehe docs/enable-banking.md.");
-        if (!File.Exists(PrivateKeyPath))
-            throw new SettingsException($"Der private Schlüssel fehlt unter {PrivateKeyPath}. Siehe docs/enable-banking.md.");
+    /// <summary>Für Abfragen, die keiner Person gehören, etwa die Liste der Banken.</summary>
+    public string AnyApplicationId => People.Count > 0
+        ? People[0].ApplicationId
+        : throw new SettingsException("Es ist noch keine Person eingerichtet. Siehe docs/enable-banking.md.");
 
-        return new TokenFactory(ApplicationId, File.ReadAllText(PrivateKeyPath), time).Create();
+    public string CreateToken(string applicationId, TimeProvider time)
+    {
+        if (!PrivateKeyPaths.TryGetValue(applicationId, out var path))
+            throw new SettingsException("Die Person zu dieser Freigabe ist nicht mehr eingerichtet. Siehe docs/enable-banking.md.");
+        if (!File.Exists(path))
+            throw new SettingsException($"Der private Schlüssel fehlt unter {path}. Siehe docs/enable-banking.md.");
+
+        return new TokenFactory(applicationId, File.ReadAllText(path), time).Create();
     }
 
     private static string? Value(IConfiguration configuration, string key) =>
