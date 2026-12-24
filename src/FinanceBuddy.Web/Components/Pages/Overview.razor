@@ -40,7 +40,7 @@ else
                         {
                             <tr class="is-tall entry">
                                 <th scope="row" class="entries__partner">
-                                    <a class="entry__open body-strong ellipsis" href="@State.Link("/umsaetze", ("partner", partner.Partner), ("art", "ausgaben"))">@partner.Partner</a>
+                                    <a class="entry__open body-strong ellipsis" href="@State.Link("/umsaetze", ("partner", partner.Name), ("art", "ausgaben"))">@partner.Name</a>
                                     <span class="sf-namecell__meta caption">@Format.Count(partner.Count, "Umsatz", "Umsätze") in 12 Monaten</span>
                                 </th>
                                 <td>
@@ -67,7 +67,7 @@ else
     private IReadOnlyList<MonthTotal> _months = [];
     private MonthTotal _current = null!;
     private IReadOnlyList<BalancePoint> _history = [];
-    private IReadOnlyList<PartnerTotal> _partners = [];
+    private IReadOnlyList<GroupTotal> _partners = [];
     private long _expenses;
     private IReadOnlyList<Entry> _latest = [];
 

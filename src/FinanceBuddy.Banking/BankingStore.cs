@@ -22,7 +22,7 @@ public sealed record StoredTransaction(
     string? MerchantCategory = null);
 
 /// <summary>Speichert Freigaben, Konten, Salden und Umsätze in einer lokalen SQLite-Datei.</summary>
-public sealed class BankingStore : IDisposable
+public sealed partial class BankingStore : IDisposable
 {
     /// <summary>Status einer gebuchten, also endgültigen Buchung.</summary>
     public const string Booked = "BOOK";

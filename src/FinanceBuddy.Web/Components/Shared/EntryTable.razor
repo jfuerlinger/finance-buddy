@@ -8,6 +8,7 @@
             <th scope="col" class="body-strong entries__partner">Gegenseite</th>
             @if (ShowAccount)
             {
+                <th scope="col" class="body-strong entries__category">Kategorie</th>
                 <th scope="col" class="body-strong entries__account">Konto</th>
             }
             <th scope="col" class="body-strong">Betrag</th>
@@ -22,6 +23,7 @@
                     <th scope="rowgroup" colspan="2" class="body-strong entries__month">@(group.Key is { } month ? Format.Month(month) : "Vorgemerkt")</th>
                     @if (ShowAccount)
                     {
+                        <td class="entries__category"></td>
                         <td class="entries__account"></td>
                     }
                     <td class="body-strong">
@@ -40,11 +42,21 @@
                         <a class="entry__open body-strong ellipsis" href="@Href(entry)">@entry.Partner</a>
                         <span class="sf-namecell__meta caption ellipsis">
                             @entry.Transaction.Description?.Replace('\n', ' ')
-                            <span class="entries__accountnote">@(ShowAccount ? "· " + (entry.Account.Name ?? entry.Account.BankName) : null)</span>
+                            <span class="entries__accountnote">@(ShowAccount ? "· " + (entry.Category?.Category.Name ?? entry.Account.Name ?? entry.Account.BankName) : null)</span>
                         </span>
                     </th>
                     @if (ShowAccount)
                     {
+                        <td class="entries__category">
+                            @if (entry.Category is { } category)
+                            {
+                                <span class="ellipsis">@category.Category.Name</span>
+                                @if (category.IsAutomatic)
+                                {
+                                    <span class="sf-cell__sub caption">automatisch</span>
+                                }
+                            }
+                        </td>
                         <td class="entries__account"><span class="ellipsis">@(entry.Account.Name ?? entry.Account.BankName)</span></td>
                     }
                     <td>

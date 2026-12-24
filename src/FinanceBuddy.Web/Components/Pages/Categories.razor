@@ -1,0 +1,106 @@
+@page "/einstellungen/kategorien"
+@inject PageState State
+@inject BankingStore Store
+@inject NavigationManager Navigation
+
+<PageHead Title="Kategorien" Sub="Gelten für den ganzen Haushalt" />
+<div class="scroll">
+    @if (_error is not null)
+    {
+        <p class="message message--error" role="alert">@_error</p>
+    }
+    @if (_edited is { } edited)
+    {
+        <PanelHead Label="Kategorie bearbeiten" Title="@edited.Name" />
+        <form class="connect" method="post" @formname="bearbeiten" @onsubmit="Edit" data-enhance>
+            <InputField Name="Name" Label="Name" Value="@(Name ?? edited.Name)" Class="field--wide" required maxlength="60" />
+            <button class="sf-btn sf-btn--primary body" name="Action" value="umbenennen">Speichern</button>
+            <button class="sf-btn sf-btn--danger body" name="Action" value="loeschen" formnovalidate>Löschen</button>
+            <a class="sf-btn sf-btn--quiet body" href="/einstellungen/kategorien">Abbrechen</a>
+        </form>
+        <p class="empty">Löschen entfernt auch @Format.Count(_decided[edited.Id], "eigene Zuordnung", "eigene Zuordnungen") zu dieser Kategorie. Die Umsätze selbst bleiben.</p>
+    }
+    else
+    {
+        <PanelHead Label="Neue Kategorie" />
+        <form class="connect" method="post" @formname="anlegen" @onsubmit="Add" data-enhance>
+            <InputField Name="Name" Label="Name" Value="@Name" Class="field--wide" required maxlength="60" />
+            <button class="sf-btn sf-btn--primary body">Anlegen</button>
+        </form>
+        <p class="empty">Eine Kategorie wählst du beim einzelnen Umsatz. Ähnliche Umsätze übernehmen sie von selbst, und jede Korrektur verbessert die Zuordnung.</p>
+    }
+    <Gap />
+    <PanelHead Label="Kategorien" Hint="@($"{Format.Count(_open, "Umsatz", "Umsätze")} noch ohne Kategorie")" />
+    <div class="sf-gridwrap">
+        <table class="sf-grid categories body">
+            <caption class="sr-only">Alle Kategorien</caption>
+            <thead>
+                <tr>
+                    <th scope="col" class="body-strong">Name</th>
+                    <th scope="col" class="body-strong">Selbst gewählt</th>
+                    <th scope="col" class="body-strong">Automatisch</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var category in _categories)
+                {
+                    <tr class="entry" aria-selected="@(category.Id == _edited?.Id ? "true" : null)">
+                        <th scope="row"><a class="entry__open ellipsis" href="@($"/einstellungen/kategorien?id={category.Id}")">@category.Name</a></th>
+                        <td>@_decided[category.Id]</td>
+                        <td>@_learned[category.Id]</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromForm] private string? Name { get; set; }
+    [SupplyParameterFromForm] private string? Action { get; set; }
+
+    private IReadOnlyList<Category> _categories = [];
+    private Category? _edited;
+    private string? _error;
+    private int _open;
+    private IReadOnlyDictionary<long, int> _decided = new Dictionary<long, int>();
+    private IReadOnlyDictionary<long, int> _learned = new Dictionary<long, int>();
+
+    protected override void OnInitialized()
+    {
+        _categories = State.Household.Categories;
+        _edited = long.TryParse(State.Value("id"), out var id) ? _categories.FirstOrDefault(c => c.Id == id) : null;
+        var assigned = State.Household.Entries.ToLookup(e => (e.Category?.Category.Id, e.Category?.IsAutomatic));
+        _decided = _categories.ToDictionary(c => c.Id, c => assigned[(c.Id, false)].Count());
+        _learned = _categories.ToDictionary(c => c.Id, c => assigned[(c.Id, true)].Count());
+        _open = State.Household.Entries.Count(new EntryFilter(Uncategorized: true).Matches);
+    }
+
+    private void Add() => Finish(Text is { } name ? Store.AddCategory(name) : null);
+
+    private void Edit()
+    {
+        if (_edited is null)
+            return;
+
+        if (Action == "loeschen")
+        {
+            Store.DeleteCategory(_edited.Id);
+            Finish(true);
+        }
+        else
+        {
+            Finish(Text is { } name ? Store.RenameCategory(_edited.Id, name) : null);
+        }
+    }
+
+    private string? Text => Name?.Trim() is { Length: > 0 and <= 60 } name ? name : null;
+
+    private void Finish(bool? saved)
+    {
+        if (saved is true)
+            Navigation.NavigateTo("/einstellungen/kategorien");
+        else
+            _error = saved is null ? "Der Name darf nicht leer und höchstens 60 Zeichen lang sein." : $"Die Kategorie „{Text}“ gibt es schon.";
+    }
+}

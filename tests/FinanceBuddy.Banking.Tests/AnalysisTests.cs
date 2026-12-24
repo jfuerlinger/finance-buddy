@@ -64,7 +64,7 @@ public sealed class AnalysisTests
 
         var partners = Statistics.ByPartner(entries, Months, "EUR", EntryKind.Expense);
 
-        Assert.Equal([("SUPERMARKT", 2, -7000L), ("Bäcker", 1, -1000L)], partners.Select(p => (p.Partner, p.Count, p.SumMinor)));
+        Assert.Equal([("SUPERMARKT", 2, -7000L), ("Bäcker", 1, -1000L)], partners.Select(p => (p.Name, p.Count, p.SumMinor)));
         Assert.Equal(-3000, partners[0].ByMonth[November]);
         Assert.Equal(-4000, partners[0].ByMonth[December]);
     }

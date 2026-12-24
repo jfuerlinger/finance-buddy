@@ -19,6 +19,7 @@ else
         }
         <SelectField Name="konto" Label="Konto" Value="@_filter.AccountId?.ToString()" Class="field--account field--more" Options="AccountOptions" />
         <SelectField Name="art" Label="Art" Value="@State.Value("art")" Class="field--more" Options="Kinds" />
+        <SelectField Name="kategorie" Label="Kategorie" Value="@State.Value("kategorie")" Class="field--more" Options="CategoryOptions" />
         <InputField Name="ab" Label="Betrag ab" Value="@State.Value("ab")" Class="field--short field--more" inputmode="decimal" placeholder="0" />
         <InputField Name="max" Label="Betrag bis" Value="@State.Value("max")" Class="field--short field--more" inputmode="decimal" placeholder="∞" />
         <SelectField Name="sort" Label="Reihenfolge" Value="@State.Value("sort")" Class="field--more" Options="@([("", "Neueste zuerst"), (ByAmount, "Größte zuerst")])" />
@@ -69,6 +70,9 @@ else
 }
 
 @code {
+    /// <summary>Filterwert für Umsätze, denen noch eine Kategorie fehlt.</summary>
+    public const string WithoutCategory = "ohne";
+
     private const int PageSize = 100;
     private const string Custom = "eigen";
     private const string ByAmount = "betrag";
@@ -91,10 +95,13 @@ else
     private IEnumerable<(string, string)> AccountOptions =>
         State.Household.Accounts.Select(a => (a.Account.Id.ToString(), a.Account.Name ?? a.Account.BankName)).Prepend(("", "Alle Konten"));
 
+    private IEnumerable<(string, string)> CategoryOptions =>
+        [("", "Alle"), (WithoutCategory, "Ohne Kategorie"), .. State.Household.Categories.Select(c => (c.Id.ToString(), c.Name))];
+
     private bool IsFiltered => State.Query.Any(p => p.Key is not (PageState.PersonKey or PageState.CurrencyKey or "umsatz" or "anzahl") && p.Value != "");
 
     /// <summary>Gesetzte Filter, die am Handy hinter dem Knopf liegen.</summary>
-    private int FieldCount => new[] { "zeitraum", "konto", "art", "ab", "max", "sort" }.Count(key => State.Value(key) is not null);
+    private int FieldCount => new[] { "zeitraum", "konto", "art", "kategorie", "ab", "max", "sort" }.Count(key => State.Value(key) is not null);
 
     protected override void OnInitialized()
     {
@@ -106,7 +113,8 @@ else
             long.TryParse(State.Value("konto"), out var account) ? account : null,
             kind switch { "einnahmen" => EntryKind.Income, "ausgaben" => EntryKind.Expense, "umbuchungen" => EntryKind.Transfer, _ => null },
             kind == "vorgemerkt", from, to, State.Value("partner"),
-            Format.ParseAmount(State.Value("ab"), State.Currency), Format.ParseAmount(State.Value("max"), State.Currency));
+            Format.ParseAmount(State.Value("ab"), State.Currency), Format.ParseAmount(State.Value("max"), State.Currency),
+            long.TryParse(State.Value("kategorie"), out var category) ? category : null, State.Value("kategorie") == WithoutCategory);
 
         // Die Liste links zeigt alle Gegenseiten, zwischen denen man wechseln kann, auch wenn eine gewählt ist.
         var anyPartner = _filter with { Partner = null };
