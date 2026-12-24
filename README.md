@@ -30,7 +30,7 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 | Bereich | Auswahl | Begründung |
 |---|---|---|
 | Sprache und Laufzeit | C# mit .NET 11 | Vorgabe. [Support bis 14.11.2028](https://dotnet.microsoft.com/en-us/platform/support/policy), gleich lang wie bei .NET 10. `decimal` rechnet Kurse und Stückzahlen ohne Rundungsfehler von Gleitkommazahlen. |
-| Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost beschreibt alle Teile für Entwicklung und Betrieb und erzeugt daraus [Docker Compose](https://aspire.dev/deployment/docker-compose/). Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
+| Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost startet in der Entwicklung alle Teile. Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
 | Oberfläche | Blazor Web App, [interaktiv am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | **[Annahme]** Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
 | Datenbank | SQLite | Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
@@ -61,8 +61,9 @@ Eine Hauptanwendung mit klar getrennten Modulen, dazu ein eigener Container für
 flowchart LR
     Browser["Browser"] --> CF["Cloudflare Access"]
     CF --> Tunnel["cloudflared"]
-    subgraph VM["Eigener Proxmox-Host (Docker Compose, erzeugt von Aspire)"]
-        Tunnel --> UI["Oberfläche (Blazor)"]
+    subgraph VM["Eigener Proxmox-Host (Docker Compose)"]
+        Tunnel --> Proxy["Reverse Proxy"]
+        Proxy --> UI["Oberfläche (Blazor)"]
         subgraph App["FinanceBuddy.Web"]
             UI --> Core["Auswertung: Kategorien, Vermögen, Rendite"]
             Job["Täglicher Abruf"] --> Bank["Kontenquelle"]
@@ -160,7 +161,7 @@ Für das Scraping gilt:
 - **Fehlgeschlagene Anmeldung:** Es gibt keinen automatischen zweiten Versuch, damit der Zugang nicht gesperrt wird.
 - **Auslöser:** Der Abruf läuft nach Zeitplan. **[Annahme]** Wo jede Anmeldung eine Freigabe braucht, startet ihn erst eine neue Buchung am Verrechnungskonto. Das ist noch nicht getestet.
 - **Fremde Programme:** Der Container kann fertige Werkzeuge ausführen, etwa zum Laden und Auslesen von PDF-Belegen. Version und Prüfsumme sind festgelegt, weil diese Programme Zugangsdaten sehen können.
-- **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf der VM, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
+- **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf dem Server, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
 - **Nutzungsbedingungen:** Sie werden vor dem Bau je Anbieter geprüft. Wer automatisierte Zugriffe verbietet, wird nicht gescrapt, sondern über die CSV-Datei angebunden.
 - **Ausfälle:** Ändert sich eine Webseite, bricht der Abruf ab, statt falsche Werte zu speichern. Die letzten gültigen Bestände bleiben sichtbar, mit Datum.
 - **Trennung:** Der Scraper öffnet die Datenbank nicht. Er liefert seine Ergebnisse nur an `FinanceBuddy.Web`.
@@ -223,25 +224,35 @@ erDiagram
 
 ## Betrieb
 
-Finance Buddy läuft als Docker Compose auf einem eigenen Proxmox-Host. Zugriff gibt es nur über Cloudflare. **[Annahme]** Docker läuft dort in einer eigenen Linux-VM.
+Finance Buddy läuft als Docker Compose auf einem eigenen Proxmox-Host. Zugriff gibt es nur über Cloudflare. Die Auslieferung folgt dem Muster der übrigen Dienste auf diesem Host.
 
 **Ausrollen**
 
 1. Lokal startet `aspire run` die Anwendung samt Dashboard.
-2. `aspire publish` erzeugt `docker-compose.yaml` und eine leere `.env`. Beides enthält keine Geheimnisse.
-3. **[Annahme]** GitHub Actions baut das Image und legt es mit `aspire do push` in der GitHub Container Registry ab.
-4. Auf der VM stehen die ausgefüllte `.env` und die Schlüsseldateien. Dort holt Docker Compose das neue Image und startet neu.
+2. Jeder Push auf `main` testet den Code, baut das Image aus dem `Dockerfile` und legt es als `:test` in der GitHub Container Registry ab. Pull Requests bauen nur zur Probe.
+3. Auf dem Server prüft [Watchtower](https://watchtower.nickfedor.com/) regelmäßig auf ein neues Image und startet den Container damit neu.
+4. Compose-Datei, `.env` und Schlüsseldateien liegen nur auf dem Server oder in einem privaten Repository, nicht hier.
 
-So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen Weg nicht nötig, es würde Geheimnisse [im Klartext unter `~/.aspire/deployments`](https://aspire.dev/deployment/deployment-state-caching/) ablegen.
+So braucht GitHub keinen Zugang zum Heimnetz. Das Compose aus `aspire publish` wird nicht verwendet, weil Tunnel, Reverse Proxy und Watchtower auf dem Server schon laufen.
+
+| Einstellung im Betrieb | Wert |
+|---|---|
+| `CloudflareAccess__TeamDomain` | `https://<team>.cloudflareaccess.com` |
+| `CloudflareAccess__Audience` | AUD-Tag der Access-Anwendung |
+| `EnableBanking__RedirectUrl` | öffentliche Adresse mit `/callback` |
+| `EnableBanking__UseDemoBank` | `true` für erfundene Daten |
+| `Storage__Folder` | im Image `/data`, dort ein Volume einbinden |
+
+Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwicklung. Die Werte je Person beschreibt [docs/enable-banking.md](docs/enable-banking.md).
 
 **Zugang und Sicherheit**
 
-- **Tunnel:** `cloudflared` läuft als Container im selben Compose-Netz und baut die Verbindung von innen auf. Die Anwendung veröffentlicht keinen eigenen Port. [WebSockets](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/), die Blazor braucht, werden unterstützt.
+- **Tunnel:** `cloudflared` baut die Verbindung von innen auf und leitet an den Reverse Proxy weiter. Die Anwendung veröffentlicht keinen eigenen Port. [WebSockets](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/), die Blazor braucht, werden unterstützt.
 - **Anmeldung:** Cloudflare Access lässt nur die eingetragenen E-Mail-Adressen der Haushaltsmitglieder zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
 - **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
 - **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.
 - **Aspire-Dashboard:** nur im internen Netz, nie über den Tunnel, da es Logs und Traces zeigt.
-- **Geheimnisse:** Die privaten RSA-Schlüssel, einer je Person, liegen als Dateien auf der VM und werden nur lesend eingebunden. Sie, die Zugangsdaten der Depotanbieter und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
+- **Geheimnisse:** Die privaten RSA-Schlüssel, einer je Person, liegen als Dateien auf dem Server und werden nur lesend eingebunden. Sie, die Zugangsdaten der Depotanbieter und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
 - **Logs und Traces:** Keine IBANs, Beträge, Umsatztexte oder Tokens.
 
 **Daten**

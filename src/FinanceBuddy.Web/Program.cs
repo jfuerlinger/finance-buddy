@@ -5,6 +5,10 @@ using FinanceBuddy.Web;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.AddCloudflareAccess();
+// Sonst stünde die Rückleitung der Bank samt code und state im Protokoll.
+builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(services => BankingSettings.From(services.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton(services => services.GetRequiredService<BankingSettings>().OpenStore());
