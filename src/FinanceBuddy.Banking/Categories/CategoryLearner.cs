@@ -26,20 +26,24 @@ public sealed class CategoryLearner
     private static readonly HashSet<string> Ignored =
         ["gmbh", "mbh", "ag", "kg", "og", "ohg", "ug", "eu", "co", "cie", "sarl", "sa", "se", "ltd", "inc", "und", "www", "com", "at", "de"];
 
-    private readonly Dictionary<string, double> _partnerWeights;
-    private readonly Dictionary<(string? Intermediary, string Word), double> _textWeights;
-    private readonly IReadOnlyList<(CategoryDecision Decision, Features Features)> _examples;
+    private readonly Dictionary<string, double> _partnerWeights = [];
+    private readonly Dictionary<(string? Intermediary, string Word), double> _textWeights = [];
+    private readonly IReadOnlyList<(Profile Profile, IReadOnlyList<CategoryDecision> Decisions)> _examples = [];
     private readonly Dictionary<string, CategoryDecision?> _known = [];
 
     /// <param name="all">Alle Umsätze. Aus ihnen ergibt sich, welche Wörter überall vorkommen und deshalb wenig aussagen.</param>
     public CategoryLearner(IReadOnlyList<CategoryDecision> decisions, IEnumerable<StoredTransaction> all)
     {
+        if (decisions.Count == 0)
+            return;
+
         var features = all.Concat(decisions.Select(d => d.Transaction)).Select(Features.Of).DistinctBy(f => f.Key).ToList();
         _partnerWeights = Weights(features.Select(f => f.Partner).DistinctBy(p => string.Join(' ', p)));
         _textWeights = features.GroupBy(f => f.Intermediary)
             .SelectMany(group => Weights(group.Select(f => f.Text)).Select(w => ((group.Key, w.Key), w.Value)))
             .ToDictionary(w => w.Item1, w => w.Value);
-        _examples = [.. decisions.Select(d => (d, Features.Of(d.Transaction)))];
+        _examples = [.. decisions.Select(d => (Decision: d, Features: Features.Of(d.Transaction))).GroupBy(e => e.Features.Key)
+            .Select(same => (Describe(same.First().Features), (IReadOnlyList<CategoryDecision>)[.. same.Select(e => e.Decision)]))];
     }
 
     /// <summary>Die Entscheidung, die am besten zu diesem Umsatz passt, oder nichts.</summary>
@@ -56,9 +60,9 @@ public sealed class CategoryLearner
 
     private CategoryDecision? Vote(Features features)
     {
+        var profile = Describe(features);
         var similar = _examples
-            .Where(e => e.Features.IsIncome == features.IsIncome)
-            .Select(e => (e.Decision, Similarity: Similarity(e.Features, features)))
+            .Select(e => (e.Decisions, Similarity: Similarity(e.Profile, profile)))
             .Where(e => e.Similarity >= MinSimilarity)
             .ToList();
         if (similar.Count == 0)
@@ -67,7 +71,7 @@ public sealed class CategoryLearner
         var best = similar.Max(e => e.Similarity);
         return similar
             .Where(e => e.Similarity >= best - VotingRange)
-            .Select(e => e.Decision)
+            .SelectMany(e => e.Decisions)
             .OrderByDescending(d => d.DecidedAt).ThenByDescending(d => d.TransactionId)
             .Take(Voters)
             .GroupBy(d => d.CategoryId)
@@ -75,43 +79,24 @@ public sealed class CategoryLearner
             .First();
     }
 
-    private double Similarity(Features a, Features b)
+    private Profile Describe(Features features) => new(
+        features,
+        // Der Name des Händlers steht meist vorne, danach folgen Filiale oder Ort.
+        new WeightedWords(features.Partner.Select((word, i) => (word, _partnerWeights.GetValueOrDefault(word, 1) / Math.Pow(i + 1, 2)))),
+        new WeightedWords(features.Text.Select(word => (word, _textWeights.GetValueOrDefault((features.Intermediary, word), 1)))));
+
+    private static double Similarity(Profile a, Profile b)
     {
-        if (a.Intermediary != b.Intermediary)
+        var (x, y) = (a.Features, b.Features);
+        if (x.IsIncome != y.IsIncome || x.Intermediary != y.Intermediary)
             return 0;
+        if (x.Intermediary is not null)
+            return a.Text.Overlap(b.Text);
 
-        var text = Overlap(a.Text, b.Text, (word, _) => _textWeights.GetValueOrDefault((a.Intermediary, word), 1));
-        if (a.Intermediary is not null)
-            return text;
-
-        var partner = a.PartnerName != "" && a.PartnerName == b.PartnerName ? 1
-            : a.Account is not null && b.Account is not null ? (a.Account == b.Account ? 1 : 0) // Ähnliche Namen sind hier verschiedene Personen.
-            // Der Name des Händlers steht meist vorne, danach folgen Filiale oder Ort.
-            : Overlap(a.Partner, b.Partner, (word, position) => _partnerWeights.GetValueOrDefault(word, 1) / Math.Pow(position + 1, 2));
-        return PartnerShare * partner + (1 - PartnerShare) * text;
-    }
-
-    /// <summary>Anteil der gemeinsamen Wörter an allen Wörtern, nach Aussagekraft gewichtet, von 0 bis 1.</summary>
-    private static double Overlap(IReadOnlyList<string> a, IReadOnlyList<string> b, Func<string, int, double> weight)
-    {
-        var (total, shared) = (0.0, 0.0);
-        for (var i = 0; i < a.Count; i++)
-        {
-            var w = weight(a[i], i);
-            total += w;
-            if (b.Contains(a[i]))
-                shared += w;
-        }
-
-        for (var i = 0; i < b.Count; i++)
-        {
-            var w = weight(b[i], i);
-            total += w;
-            if (a.Contains(b[i]))
-                shared += w;
-        }
-
-        return total > 0 ? shared / total : 0;
+        var partner = x.PartnerName != "" && x.PartnerName == y.PartnerName ? 1
+            : x.Account is not null && y.Account is not null ? (x.Account == y.Account ? 1 : 0) // Ähnliche Namen sind hier verschiedene Personen.
+            : a.Partner.Overlap(b.Partner);
+        return partner == 0 ? 0 : PartnerShare * partner + (1 - PartnerShare) * a.Text.Overlap(b.Text);
     }
 
     /// <summary>Ein Wort, das nur einmal vorkommt, zählt 1. Ein Wort, das überall vorkommt, zählt 0.</summary>
@@ -121,6 +106,30 @@ public sealed class CategoryLearner
         return list.SelectMany(words => words).GroupBy(word => word).ToDictionary(
             word => word.Key,
             word => list.Count == 1 ? 1 : Math.Log((double)list.Count / word.Count()) / Math.Log(list.Count));
+    }
+
+    private sealed record Profile(Features Features, WeightedWords Partner, WeightedWords Text);
+
+    private sealed class WeightedWords(IEnumerable<(string Word, double Weight)> words)
+    {
+        private readonly (string Word, double Weight)[] _words = [.. words];
+
+        /// <summary>Anteil der gemeinsamen Wörter an allen Wörtern, nach Aussagekraft gewichtet, von 0 bis 1.</summary>
+        public double Overlap(WeightedWords other)
+        {
+            var (total, shared) = (0.0, 0.0);
+            foreach (var (_, weight) in other._words)
+                total += weight;
+            foreach (var (word, weight) in _words)
+            {
+                total += weight;
+                foreach (var (otherWord, otherWeight) in other._words)
+                    if (word == otherWord)
+                        shared += weight + otherWeight;
+            }
+
+            return total > 0 ? shared / total : 0;
+        }
     }
 
     /// <summary>Was einen Umsatz ausmacht. Zahlen fehlen, weil Filial-, Karten- und Rechnungsnummern jedes Mal anders sind.</summary>
