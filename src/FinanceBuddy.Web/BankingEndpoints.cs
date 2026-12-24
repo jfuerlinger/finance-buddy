@@ -23,14 +23,14 @@ public static class BankingEndpoints
         app.MapGet("/callback", CompleteAsync);
 
         app.MapPost("/sync", async (BankingStore store, AccountSync sync, CancellationToken ct) =>
-            await SyncAsync(store.GetAccounts(), sync, isFirstFetch: false, ct));
+            await SyncAsync(store.GetAccounts(), sync, afterAuthorization: false, ct));
 
         app.MapGet("/accounts", (BankingStore store, TimeProvider time) => store.GetAccounts().Select(account => new
         {
             account.Id,
             Bank = account.BankName,
             account.Name,
-            Iban = Mask(account.Iban),
+            account.Iban,
             account.ValidUntil,
             DaysLeft = (int)(account.ValidUntil - time.GetUtcNow()).TotalDays,
             account.LastSyncedAt,
@@ -43,7 +43,12 @@ public static class BankingEndpoints
             t.BookingDate,
             Amount = Money.Format(t.AmountMinor, t.Currency),
             t.Counterparty,
+            t.CounterpartyAccount,
             t.Description,
+            t.ValueDate,
+            t.BankCode,
+            t.Reference,
+            t.MerchantCategory,
         }));
     }
 
@@ -56,12 +61,12 @@ public static class BankingEndpoints
             throw new LinkException("In der Rückleitung fehlen code oder state.");
 
         // Sofort abrufen: Die volle Historie gibt es oft nur kurz nach der Freigabe, bei N26 15 Minuten lang.
-        return await SyncAsync(await linker.CompleteAsync(code, state, ct), sync, isFirstFetch: true, ct);
+        return await SyncAsync(await linker.CompleteAsync(code, state, ct), sync, afterAuthorization: true, ct);
     }
 
     /// <summary>Ein Fehler bei einem Konto hält die übrigen nicht auf.</summary>
     private static async Task<IResult> SyncAsync(
-        IReadOnlyList<StoredAccount> accounts, AccountSync sync, bool isFirstFetch, CancellationToken ct)
+        IReadOnlyList<StoredAccount> accounts, AccountSync sync, bool afterAuthorization, CancellationToken ct)
     {
         var results = new List<object>();
         var status = StatusCodes.Status200OK;
@@ -69,7 +74,7 @@ public static class BankingEndpoints
         {
             try
             {
-                var result = await sync.SyncAsync(account, ignoreDailyLimit: isFirstFetch, ct);
+                var result = await sync.SyncAsync(account, afterAuthorization, ct);
                 results.Add(new { account.Id, Bank = account.BankName, result.NewTransactions });
             }
             catch (Exception error) when (ErrorResponses.StatusOf(error) is { } failure)
@@ -81,6 +86,4 @@ public static class BankingEndpoints
 
         return Results.Json(results, statusCode: status);
     }
-
-    private static string? Mask(string? iban) => iban is { Length: > 6 } ? $"{iban[..2]}…{iban[^4..]}" : iban;
 }

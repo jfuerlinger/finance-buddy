@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS transactions (
     counterparty TEXT,
     description  TEXT,
     removed_at   TEXT,            -- gesetzt, wenn die Bank die Buchung nicht mehr liefert
+    counterparty_account TEXT,    -- IBAN oder andere Kennung, fehlt etwa bei Kartenzahlungen
+    bank_code            TEXT,    -- Art der Buchung laut Bank
+    reference            TEXT,
+    merchant_category    TEXT,    -- Händlerkategorie bei Kartenzahlungen (MCC)
     UNIQUE (account_id, dedupe_key)
 );
 

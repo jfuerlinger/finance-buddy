@@ -43,6 +43,24 @@ public class EnableBankingClientTests
     }
 
     [Fact]
+    public async Task Angaben_zum_Gegenkonto_werden_gelesen()
+    {
+        var http = new ScriptedHandler().Reply("""
+            {"transactions":[{"transaction_amount":{"currency":"EUR","amount":"1.00"},"credit_debit_indicator":"DBIT","status":"BOOK",
+              "creditor_account":{"iban":null,"other":{"identification":"12345","scheme_name":"BBAN"}},
+              "debtor_account":{"iban":"AT611904300234573201"},"reference_number":"RF18","merchant_category_code":"5411",
+              "bank_transaction_code":{"description":null,"code":"PMNT","sub_code":"ICDT"}}]}
+            """);
+
+        var item = Assert.Single(await http.CreateClient().GetTransactionsAsync("u1", null, FetchStrategy.Longest));
+
+        Assert.Equal("12345", item.CreditorAccount!.Other!.Identification);
+        Assert.Equal("AT611904300234573201", item.DebtorAccount!.Iban);
+        Assert.Equal(("PMNT", "ICDT", "RF18", "5411"),
+            (item.BankTransactionCode!.Code, item.BankTransactionCode.SubCode, item.ReferenceNumber, item.MerchantCategoryCode));
+    }
+
+    [Fact]
     public async Task Umsaetze_werden_ueber_leere_Seiten_hinweg_vollstaendig_geladen()
     {
         const string item = """{"entry_reference":"R","transaction_amount":{"currency":"EUR","amount":"1.00"},"credit_debit_indicator":"DBIT","status":"BOOK","booking_date":"2026-12-01","remittance_information":["a","b"]}""";

@@ -72,7 +72,7 @@ public sealed class DemoBankHandler(TimeProvider time) : HttpMessageHandler
         {
             transactions = new[]
             {
-                Item("D-4", "BOOK", 9, "DBIT", "850.00", "Demo Hausverwaltung", "Miete"),
+                Item("D-4", "BOOK", 9, "DBIT", "850.00", "Demo Hausverwaltung", "Miete", "DE89370400440532013000"),
                 Item(null, "BOOK", 12, "DBIT", "3.50", "Demo Café", "Kaffee"),
                 Item(null, "BOOK", 12, "DBIT", "3.50", "Demo Café", "Kaffee"),
                 Item("D-1", "BOOK", 24, "CRDT", "2500.00", "Demo Arbeitgeber", "Gehalt"),
@@ -80,7 +80,7 @@ public sealed class DemoBankHandler(TimeProvider time) : HttpMessageHandler
         }),
     };
 
-    private object Item(string? reference, string status, int daysAgo, string direction, string amount, string partner, string text)
+    private object Item(string? reference, string status, int daysAgo, string direction, string amount, string partner, string text, string? iban = null)
     {
         var date = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-daysAgo);
         return new
@@ -93,6 +93,7 @@ public sealed class DemoBankHandler(TimeProvider time) : HttpMessageHandler
             transaction_amount = new { currency = "EUR", amount },
             creditor = direction == "DBIT" ? new { name = partner } : null,
             debtor = direction == "CRDT" ? new { name = partner } : null,
+            creditor_account = iban is null ? null : new { iban },
             remittance_information = new[] { text },
         };
     }

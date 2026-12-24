@@ -14,7 +14,9 @@ public sealed record StoredAccount(
 public sealed record StoredBalance(string Type, long AmountMinor, string Currency, DateTimeOffset FetchedAt);
 
 public sealed record StoredTransaction(
-    string Status, DateOnly? BookingDate, long AmountMinor, string Currency, string? Counterparty, string? Description);
+    string Status, DateOnly? BookingDate, long AmountMinor, string Currency, string? Counterparty, string? Description,
+    DateOnly? ValueDate = null, string? CounterpartyAccount = null, string? BankCode = null, string? Reference = null,
+    string? MerchantCategory = null);
 
 /// <summary>Speichert Freigaben, Konten, Salden und Umsätze in einer lokalen SQLite-Datei.</summary>
 public sealed class BankingStore : IDisposable
@@ -29,6 +31,7 @@ public sealed class BankingStore : IDisposable
         using var connection = Open();
         using var schema = new StreamReader(typeof(BankingStore).Assembly.GetManifestResourceStream("Schema.sql")!);
         Execute(connection, schema.ReadToEnd());
+        AddMissingColumns(connection);
     }
 
     public void SavePendingAuthorization(PendingAuthorization pending)
@@ -137,16 +140,22 @@ public sealed class BankingStore : IDisposable
 
             Execute(connection, """
                 INSERT INTO transactions
-                    (account_id, dedupe_key, status, booking_date, value_date, amount_minor, currency, counterparty, description)
-                VALUES ($account, $key, $status, $booking, $value, $amount, $currency, $counterparty, $description)
+                    (account_id, dedupe_key, status, booking_date, value_date, amount_minor, currency, counterparty, description,
+                     counterparty_account, bank_code, reference, merchant_category)
+                VALUES ($account, $key, $status, $booking, $value, $amount, $currency, $counterparty, $description,
+                        $counterpartyAccount, $bankCode, $reference, $merchantCategory)
                 ON CONFLICT (account_id, dedupe_key) DO UPDATE SET
                     status = excluded.status, booking_date = excluded.booking_date, value_date = excluded.value_date,
-                    counterparty = excluded.counterparty, description = excluded.description, removed_at = NULL
+                    counterparty = excluded.counterparty, description = excluded.description,
+                    counterparty_account = excluded.counterparty_account, bank_code = excluded.bank_code,
+                    reference = excluded.reference, merchant_category = excluded.merchant_category, removed_at = NULL
                 """,
                 ("$account", accountId), ("$key", key), ("$status", item.Status ?? "OTHR"),
                 ("$booking", Text(item.BookingDate)), ("$value", Text(item.ValueDate)),
                 ("$amount", Money.ToSignedMinorUnits(item)), ("$currency", item.TransactionAmount.Currency),
-                ("$counterparty", CounterpartyOf(item)), ("$description", DescriptionOf(item)));
+                ("$counterparty", CounterpartyOf(item)), ("$description", DescriptionOf(item)),
+                ("$counterpartyAccount", CounterpartyAccountOf(item)), ("$bankCode", BankCodeOf(item.BankTransactionCode)),
+                ("$reference", item.ReferenceNumber), ("$merchantCategory", item.MerchantCategoryCode));
         }
 
         MarkRemoved(connection, accountId, at, from, transactions, delivered);
@@ -173,14 +182,16 @@ public sealed class BankingStore : IDisposable
     {
         using var connection = Open();
         return Query(connection, """
-            SELECT status, booking_date, amount_minor, currency, counterparty, description FROM transactions
+            SELECT status, booking_date, amount_minor, currency, counterparty, description,
+                   value_date, counterparty_account, bank_code, reference, merchant_category
+            FROM transactions
             WHERE account_id = $account AND removed_at IS NULL
             ORDER BY booking_date IS NOT NULL, booking_date DESC, id
             LIMIT $limit
             """,
             row => new StoredTransaction(
-                row.GetString(0), TextOrNull(row, 1) is { } date ? DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
-                row.GetInt64(2), row.GetString(3), TextOrNull(row, 4), TextOrNull(row, 5)),
+                row.GetString(0), DateOrNull(row, 1), row.GetInt64(2), row.GetString(3), TextOrNull(row, 4), TextOrNull(row, 5),
+                DateOrNull(row, 6), TextOrNull(row, 7), TextOrNull(row, 8), TextOrNull(row, 9), TextOrNull(row, 10)),
             ("$account", accountId), ("$limit", limit));
     }
 
@@ -243,8 +254,31 @@ public sealed class BankingStore : IDisposable
     private static string? CounterpartyOf(Transaction item) =>
         item.CreditDebitIndicator == "DBIT" ? item.Creditor?.Name : item.Debtor?.Name;
 
+    private static string? CounterpartyAccountOf(Transaction item)
+    {
+        var account = item.CreditDebitIndicator == "DBIT" ? item.CreditorAccount : item.DebtorAccount;
+        return account?.Iban ?? account?.Other?.Identification;
+    }
+
+    private static string? BankCodeOf(BankTransactionCode? code)
+    {
+        if (!string.IsNullOrEmpty(code?.Description))
+            return code.Description;
+        var parts = new[] { code?.Code, code?.SubCode }.Where(part => !string.IsNullOrEmpty(part));
+        return string.Join('-', parts) is { Length: > 0 } text ? text : null;
+    }
+
     private static string? DescriptionOf(Transaction item) =>
         item.RemittanceInformation is { Count: > 0 } lines ? string.Join('\n', lines) : null;
+
+    /// <summary>Ergänzt Spalten, die in Datenbanken der ersten Version noch fehlen.</summary>
+    private static void AddMissingColumns(SqliteConnection connection)
+    {
+        var existing = Query(connection, "SELECT name FROM pragma_table_info('transactions')", row => row.GetString(0));
+        string[] added = ["counterparty_account", "bank_code", "reference", "merchant_category"];
+        foreach (var column in added.Except(existing))
+            Execute(connection, $"ALTER TABLE transactions ADD COLUMN {column} TEXT");
+    }
 
     private static void CreatePrivateFile(string path)
     {
@@ -292,6 +326,9 @@ public sealed class BankingStore : IDisposable
     }
 
     private static string? TextOrNull(SqliteDataReader row, int column) => row.IsDBNull(column) ? null : row.GetString(column);
+
+    private static DateOnly? DateOrNull(SqliteDataReader row, int column) =>
+        TextOrNull(row, column) is { } date ? DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
 
     private static string Text(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);

@@ -15,18 +15,22 @@ public sealed class AccountSync(EnableBankingClient client, BankingStore store, 
 
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
 
-    public async Task<SyncResult> SyncAsync(StoredAccount account, bool ignoreDailyLimit = false, CancellationToken ct = default)
+    /// <param name="afterAuthorization">
+    /// Direkt nach einer Freigabe liefert die Bank die volle Historie, und der Benutzer ist anwesend.
+    /// Dann gilt das Tageslimit nicht, und alles Verfügbare wird neu geladen.
+    /// </param>
+    public async Task<SyncResult> SyncAsync(StoredAccount account, bool afterAuthorization = false, CancellationToken ct = default)
     {
         await _oneAtATime.WaitAsync(ct);
         try
         {
             var now = time.GetUtcNow();
-            if (!ignoreDailyLimit && store.CountFetchAttemptsSince(account.Id, now.AddHours(-24)) >= MaxFetchesPerDay)
+            if (!afterAuthorization && store.CountFetchAttemptsSince(account.Id, now.AddHours(-24)) >= MaxFetchesPerDay)
                 throw new DailyLimitException(
                     $"Für dieses Konto gab es in den letzten 24 Stunden schon {MaxFetchesPerDay} Abrufe. Mehr erlauben viele Banken nicht.");
 
             store.RecordFetchAttempt(account.Id, now);
-            var (from, transactions) = await FetchTransactionsAsync(account, ct);
+            var (from, transactions) = await FetchTransactionsAsync(account, afterAuthorization, ct);
             var balances = await client.GetBalancesAsync(account.Uid, ct);
             return new SyncResult(store.SaveFetch(account.Id, now, from, balances, transactions));
         }
@@ -37,9 +41,9 @@ public sealed class AccountSync(EnableBankingClient client, BankingStore store, 
     }
 
     private async Task<(DateOnly? From, IReadOnlyList<Transaction> Transactions)> FetchTransactionsAsync(
-        StoredAccount account, CancellationToken ct)
+        StoredAccount account, bool fullHistory, CancellationToken ct)
     {
-        if (account.LastSyncedAt is not { } last)
+        if (fullHistory || account.LastSyncedAt is not { } last)
             return (null, await client.GetTransactionsAsync(account.Uid, null, FetchStrategy.Longest, ct));
 
         var from = DateOnly.FromDateTime(last.UtcDateTime).AddDays(-OverlapDays);
