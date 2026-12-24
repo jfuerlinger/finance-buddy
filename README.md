@@ -15,7 +15,7 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 |---|---|
 | **1. Konten** | Banken über Enable Banking verbinden, Salden und Umsätze täglich abrufen, Kontenliste und Umsatzliste mit Suche |
 | **2. Ausgaben** | Kategorien, Regeln zur automatischen Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
-| **3. Depots** | Positionen und Buchungen übernehmen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
+| **3. Depots** | Bestände und Buchungen automatisch abrufen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
 | **4. Vermögen** | Gesamtvermögen über die Zeit, Aufteilung nach Anlageklasse, manuelle Werte wie Bargeld oder Kredite |
 | **Später** | Zeitgewichtete Rendite, Dividendenübersicht, Budgets, Vergleich mit Indizes |
 
@@ -47,6 +47,7 @@ SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort ni
 |---|---|
 | `src/FinanceBuddy.AppHost` | Aspire: startet lokal alles und beschreibt den Betrieb |
 | `src/FinanceBuddy.Web` | ASP.NET-Core-Anwendung: Oberfläche, Rückleitung der Bank, täglicher Abruf |
+| `src/FinanceBuddy.Scraper` | Browser-Abruf für Depotanbieter ohne Schnittstelle, eigener Container (ab Stufe 3) |
 | `src/FinanceBuddy.Banking` | Enable-Banking-Client, Abruflogik, Speicherung |
 | `tests/FinanceBuddy.Banking.Tests` | Tests mit erfundenen Daten |
 
@@ -54,7 +55,7 @@ Aspire 17 verlangt für den AppHost mindestens .NET 10, das Paket [`Aspire.Hosti
 
 ## Architektur
 
-Eine Anwendung mit klar getrennten Modulen. Jede Datenquelle steckt hinter einer Schnittstelle, damit ein Depotanbieter oder eine Kursquelle austauschbar bleibt.
+Eine Hauptanwendung mit klar getrennten Modulen, dazu ein eigener Container für das Scraping. Jede Datenquelle steckt hinter einer Schnittstelle, damit ein Depotanbieter oder eine Kursquelle austauschbar bleibt.
 
 ```mermaid
 flowchart LR
@@ -66,17 +67,20 @@ flowchart LR
             UI --> Core["Auswertung: Kategorien, Vermögen, Rendite"]
             Job["Täglicher Abruf"] --> Bank["Kontenquelle"]
             Job --> Price["Kursquelle"]
-            UI --> Import["Depot-Import"]
+            Job --> Depot["Depotquellen"]
         end
         Core --> DB[("SQLite")]
         Bank --> DB
         Price --> DB
-        Import --> DB
+        Depot --> DB
+        Depot --> Scraper["FinanceBuddy.Scraper (Browser)"]
         App -. "Logs, Traces" .-> Dash["Aspire-Dashboard"]
     end
     Bank --> EB["Enable Banking API"]
     EB --> Banks["Banken"]
     Price --> Quotes["Anbieter für Kursdaten"]
+    Depot --> Api["Schnittstellen der Depotanbieter"]
+    Scraper --> Sites["Webseiten der Depotanbieter"]
 ```
 
 ### Konten über Enable Banking
@@ -126,7 +130,20 @@ Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen L
 
 Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanking.com/docs/api/reference/) (`CACC`, `CARD`, `CASH`, `LOAN`, `SVGS`, `OTHR`). Depots und Kryptowerte brauchen daher einen eigenen Weg. Das Verrechnungskonto eines Depots kann trotzdem als Bankkonto abrufbar sein, das ist je Anbieter zu prüfen.
 
-**[Annahme]** Die erste Version übernimmt Depotbuchungen aus Dateien, die der Depotanbieter exportiert. Aus den Buchungen ergeben sich die Positionen. Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen ist. Bietet ein Depotanbieter eine offizielle Schnittstelle, kommt sie als weitere Quelle hinzu.
+Der Abruf läuft automatisch, ohne Dateien von Hand zu importieren. Je Anbieter gilt diese Reihenfolge:
+
+1. **Offizielle Schnittstelle** mit einem Schlüssel, der nur lesen darf.
+2. **Web-Scraping** nur, wenn es keine Schnittstelle gibt. Ein eigener Container `FinanceBuddy.Scraper` meldet sich mit einem ferngesteuerten Browser an und liest Bestände und Buchungen aus.
+
+Für das Scraping gilt:
+
+- **Zweiter Faktor:** Verlangt ein Anbieter eine Freigabe in seiner App, ist sie von Hand nötig. Finance Buddy hält die Anmeldung so lange wie möglich und meldet, wenn eine neue Freigabe fehlt.
+- **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf der VM, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
+- **Nutzungsbedingungen:** Manche Anbieter verbieten automatisierte Zugriffe. Das kann bis zur Sperre des Zugangs führen und ist vor dem Bau je Anbieter zu prüfen und zu entscheiden.
+- **Ausfälle:** Ändert sich eine Webseite, bricht der Abruf ab, statt falsche Werte zu speichern. Die letzten gültigen Bestände bleiben sichtbar, mit Datum.
+- **Trennung:** Der Scraper öffnet die Datenbank nicht. Er liefert seine Ergebnisse nur an `FinanceBuddy.Web`.
+
+Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen ist.
 
 ## Datenmodell
 
@@ -142,6 +159,8 @@ erDiagram
     PORTFOLIO ||--o{ PORTFOLIO_ENTRY : enthält
     SECURITY |o--o{ PORTFOLIO_ENTRY : betrifft
     SECURITY ||--o{ PRICE : hat
+    PORTFOLIO ||--o{ HOLDING : meldet
+    SECURITY ||--o{ HOLDING : betrifft
     ACCOUNT |o--o{ NET_WORTH_ITEM : bewertet
     PORTFOLIO |o--o{ NET_WORTH_ITEM : bewertet
 ```
@@ -158,6 +177,7 @@ erDiagram
 | `portfolios` | Depot | Name, Anbieter, Währung |
 | `securities` | Wertpapier oder Kryptowert | Kennung (ISIN, bei Kryptowerten das Symbol), Name, Anlageklasse, Währung |
 | `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
+| `holdings` | Vom Anbieter gemeldeter Bestand an einem Tag | Depot, Wertpapier, Datum, Stückzahl, Wert |
 | `prices` | Tageskurs | Wertpapier, Datum, Kurs, Währung, Quelle |
 | `net_worth_items` | Tageswert eines Kontos oder Depots | Datum, Konto oder Depot, Wert in EUR |
 
@@ -168,7 +188,7 @@ erDiagram
 - **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
 - **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
 - **Umbuchungen** zwischen eigenen Konten zählen weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
-- **Positionen** werden aus den Depotbuchungen berechnet und nicht gespeichert.
+- **Positionen** ergeben sich aus den Depotbuchungen. `holdings` dient zur Kontrolle und springt ein, wenn ein Anbieter keine vollständigen Buchungen liefert.
 - **Vermögensverlauf:** `net_worth_items` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.
 - **Fremdwährungen** werden zum Tageskurs in EUR umgerechnet. **[Annahme]** Die Leitwährung ist EUR.
 
@@ -192,7 +212,7 @@ So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen We
 - **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
 - **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.
 - **Aspire-Dashboard:** nur im internen Netz, nie über den Tunnel, da es Logs und Traces zeigt.
-- **Geheimnisse:** Der private RSA-Schlüssel liegt als Datei auf der VM und wird nur lesend eingebunden. Er und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
+- **Geheimnisse:** Der private RSA-Schlüssel liegt als Datei auf der VM und wird nur lesend eingebunden. Er, die Zugangsdaten der Depotanbieter und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
 - **Logs und Traces:** Keine IBANs, Beträge, Umsatztexte oder Tokens.
 
 **Daten**
@@ -206,7 +226,8 @@ So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen We
 
 | Frage | Annahme bis dahin | Auswirkung |
 |---|---|---|
-| Wie kommen die Daten je Depotanbieter herein? | Import aus Dateien | Importformate, Kursquelle |
+| Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
+| Woher kommen die Kurse? | Ein Anbieter mit Tageskursen | Kosten, Abdeckung |
 | Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, gleiche Sicht für alle | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
 
 ## Lizenz
