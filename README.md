@@ -73,6 +73,7 @@ flowchart LR
         Bank --> DB
         Price --> DB
         Depot --> DB
+        Folder["Überwachter Ordner (CSV)"] --> Depot
         Depot --> Scraper["FinanceBuddy.Scraper (Browser)"]
         App -. "Logs, Traces" .-> Dash["Aspire-Dashboard"]
     end
@@ -133,7 +134,10 @@ Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanki
 Der Abruf läuft so weit wie möglich automatisch. Je Anbieter gilt diese Reihenfolge:
 
 1. **Offizielle Schnittstelle** mit einem Schlüssel, der nur lesen darf.
-2. **Web-Scraping** nur, wenn es keine Schnittstelle gibt. Ein eigener Container `FinanceBuddy.Scraper` meldet sich mit einem ferngesteuerten Browser an und liest Bestände und Buchungen aus.
+2. **Web-Scraping** nur, wenn es keine Schnittstelle gibt und der Anbieter automatisierte Zugriffe nicht verbietet. Ein eigener Container `FinanceBuddy.Scraper` meldet sich mit einem ferngesteuerten Browser an und liest Bestände und Buchungen aus.
+3. **CSV-Datei**, wenn beides ausscheidet. Die Datei wird von Hand beim Anbieter exportiert und in einem überwachten Ordner abgelegt. Finance Buddy liest sie automatisch ein.
+
+Beim Einlesen einer CSV-Datei werden bereits bekannte Buchungen übersprungen, auch wenn sich die Zeiträume zweier Dateien überschneiden. Steht eine korrigierte Buchung zusätzlich zur ursprünglichen in der Datei, etwa bei Dividenden, zählt nur die Korrektur.
 
 Für das Scraping gilt:
 
@@ -142,7 +146,7 @@ Für das Scraping gilt:
 - **Auslöser:** Der Abruf läuft nach Zeitplan. **[Annahme]** Wo jede Anmeldung eine Freigabe braucht, startet ihn erst eine neue Buchung am Verrechnungskonto. Das ist noch nicht getestet.
 - **Fremde Programme:** Der Container kann fertige Werkzeuge ausführen, etwa zum Laden und Auslesen von PDF-Belegen. Version und Prüfsumme sind festgelegt, weil diese Programme Zugangsdaten sehen können.
 - **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf der VM, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
-- **Nutzungsbedingungen:** Manche Anbieter verbieten automatisierte Zugriffe. Das kann bis zur Sperre des Zugangs führen und ist vor dem Bau je Anbieter zu prüfen und zu entscheiden. Bis dahin liest Finance Buddy für solche Anbieter nur eine exportierte CSV-Datei ein, die in einem überwachten Ordner liegt.
+- **Nutzungsbedingungen:** Sie werden vor dem Bau je Anbieter geprüft. Wer automatisierte Zugriffe verbietet, wird nicht gescrapt, sondern über die CSV-Datei angebunden.
 - **Ausfälle:** Ändert sich eine Webseite, bricht der Abruf ab, statt falsche Werte zu speichern. Die letzten gültigen Bestände bleiben sichtbar, mit Datum.
 - **Trennung:** Der Scraper öffnet die Datenbank nicht. Er liefert seine Ergebnisse nur an `FinanceBuddy.Web`.
 
@@ -230,7 +234,7 @@ So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen We
 
 | Frage | Annahme bis dahin | Auswirkung |
 |---|---|---|
-| Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
+| Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping, sonst CSV-Datei | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
 | Woher kommen die Kurse? | Ein Anbieter mit Tageskursen | Kosten, Abdeckung |
 | Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, gleiche Sicht für alle | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
 
