@@ -9,18 +9,19 @@
 else
 {
     <FilterForm ResetHref="@(IsFiltered ? State.Link("/umsaetze") : null)">
-        <InputField Name="q" Label="Suche" Value="@State.Value("q")" Class="field--wide" type="search" placeholder="Gegenseite, Text oder IBAN" />
-        <SelectField Name="zeitraum" Label="Zeitraum" Value="@_period" Options="Periods" />
+        <InputField Name="q" Label="Suche" Value="@State.Value("q")" Class="field--wide" type="search" placeholder="Name, Text oder IBAN" />
+        <button type="button" class="sf-btn body filterbtn" data-toggle-filter aria-expanded="false"><Icon Name="filter" />@(FieldCount == 0 ? "Filter" : $"Filter · {FieldCount}")</button>
+        <SelectField Name="zeitraum" Label="Zeitraum" Value="@_period" Class="field--more" Options="Periods" />
         @if (_period == Custom)
         {
-            <InputField Name="von" Label="Von" Value="@Iso(_filter.From)" type="date" />
-            <InputField Name="bis" Label="Bis" Value="@Iso(_filter.To)" type="date" />
+            <InputField Name="von" Label="Von" Value="@Iso(_filter.From)" Class="field--more" type="date" />
+            <InputField Name="bis" Label="Bis" Value="@Iso(_filter.To)" Class="field--more" type="date" />
         }
-        <SelectField Name="konto" Label="Konto" Value="@_filter.AccountId?.ToString()" Options="AccountOptions" />
-        <SelectField Name="art" Label="Art" Value="@State.Value("art")" Options="Kinds" />
-        <InputField Name="ab" Label="Betrag ab" Value="@State.Value("ab")" Class="field--short" inputmode="decimal" placeholder="0" />
-        <InputField Name="max" Label="Betrag bis" Value="@State.Value("max")" Class="field--short" inputmode="decimal" placeholder="∞" />
-        <SelectField Name="sort" Label="Reihenfolge" Value="@State.Value("sort")" Options="@([("", "Neueste zuerst"), (ByAmount, "Größte zuerst")])" />
+        <SelectField Name="konto" Label="Konto" Value="@_filter.AccountId?.ToString()" Class="field--account field--more" Options="AccountOptions" />
+        <SelectField Name="art" Label="Art" Value="@State.Value("art")" Class="field--more" Options="Kinds" />
+        <InputField Name="ab" Label="Betrag ab" Value="@State.Value("ab")" Class="field--short field--more" inputmode="decimal" placeholder="0" />
+        <InputField Name="max" Label="Betrag bis" Value="@State.Value("max")" Class="field--short field--more" inputmode="decimal" placeholder="∞" />
+        <SelectField Name="sort" Label="Reihenfolge" Value="@State.Value("sort")" Class="field--more" Options="@([("", "Neueste zuerst"), (ByAmount, "Größte zuerst")])" />
         @if (_filter.Partner is { } partner)
         {
             <input type="hidden" name="partner" value="@partner" />
@@ -28,8 +29,12 @@ else
         }
     </FilterForm>
     <div class="workspace @(_selected is not null ? "has-detail" : null)">
+        <PartnerList Entries="_listed" Selected="@_filter.Partner" Currency="@State.Currency" />
+        <div class="sf-splitter sf-splitter--vertical workspace__split">
+            <button type="button" class="sf-handle" data-toggle-list aria-controls="gegenseiten" aria-label="Gegenseiten ein- oder ausklappen" title="Gegenseiten ein- oder ausklappen"><Icon Name="chevron-left" /></button>
+        </div>
         <section class="workspace__main">
-            <PanelHead Label="Summe">
+            <PanelHead Label="Umsätze" Title="@(_filter.Partner ?? "Alle Gegenseiten")">
                 <span class="sums">
                     <span>Einnahmen <b>@Format.Amount(Sum(EntryKind.Income), State.Currency)</b></span>
                     <span>Ausgaben <b>@Format.Amount(-Sum(EntryKind.Expense), State.Currency)</b></span>
@@ -57,6 +62,7 @@ else
         </section>
         @if (_selected is { } entry)
         {
+            <div class="sf-splitter sf-splitter--horizontal workspace__below" aria-hidden="true"></div>
             <EntryDetail Entry="entry" CloseHref="@State.With(("umsatz", null))" />
         }
     </div>
@@ -78,6 +84,7 @@ else
     private int _limit = PageSize;
     private EntryFilter _filter = new();
     private IReadOnlyList<Entry> _matches = [];
+    private IReadOnlyList<Entry> _listed = [];
     private IReadOnlyDictionary<DateOnly, long>? _monthTotals;
     private Entry? _selected;
 
@@ -85,6 +92,9 @@ else
         State.Household.Accounts.Select(a => (a.Account.Id.ToString(), a.Account.Name ?? a.Account.BankName)).Prepend(("", "Alle Konten"));
 
     private bool IsFiltered => State.Query.Any(p => p.Key is not (PageState.PersonKey or PageState.CurrencyKey or "umsatz" or "anzahl") && p.Value != "");
+
+    /// <summary>Gesetzte Filter, die am Handy hinter dem Knopf liegen.</summary>
+    private int FieldCount => new[] { "zeitraum", "konto", "art", "ab", "max", "sort" }.Count(key => State.Value(key) is not null);
 
     protected override void OnInitialized()
     {
@@ -98,7 +108,10 @@ else
             kind == "vorgemerkt", from, to, State.Value("partner"),
             Format.ParseAmount(State.Value("ab"), State.Currency), Format.ParseAmount(State.Value("max"), State.Currency));
 
-        var matches = State.Household.Entries.Where(e => e.Currency == State.Currency && _filter.Matches(e));
+        // Die Liste links zeigt alle Gegenseiten, zwischen denen man wechseln kann, auch wenn eine gewählt ist.
+        var anyPartner = _filter with { Partner = null };
+        _listed = [.. State.Household.Entries.Where(e => e.Currency == State.Currency && anyPartner.Matches(e))];
+        var matches = _listed.Where(_filter.Matches);
         if (State.Value("sort") == ByAmount)
         {
             _matches = [.. matches.OrderByDescending(e => Math.Abs(e.AmountMinor))];

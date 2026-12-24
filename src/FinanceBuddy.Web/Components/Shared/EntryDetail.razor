@@ -3,32 +3,41 @@
 <aside class="detail" aria-label="Umsatz">
     <div class="sf-panelhead">
         <h2 class="sf-label label">Umsatz</h2>
-        <a class="iconbtn sf-panelhead__hint" href="@CloseHref" data-close-detail aria-label="Umsatz schließen" title="Schließen (Esc)"><Icon Name="close" /></a>
-    </div>
-    <div class="scroll detail__body">
-        <h3 class="title">@Entry.Partner</h3>
-        <p class="detail__amount display"><AmountText Minor="Entry.AmountMinor" Currency="@Entry.Currency" Highlight="@(Entry.Kind == EntryKind.Income)" /></p>
+        <span class="sf-panelhead__title body-strong">@Entry.Partner</span>
         @if (!Entry.IsBooked)
         {
-            <p><span class="sf-tag caption">Vorgemerkt</span></p>
+            <span class="sf-tag caption">Vorgemerkt</span>
         }
         @if (Entry.IsTransfer)
         {
-            <p><span class="sf-tag sf-tag--blue caption">Umbuchung im Haushalt</span></p>
+            <span class="sf-tag sf-tag--blue caption">Umbuchung</span>
         }
+        <a class="iconbtn sf-panelhead__hint" href="@CloseHref" data-close-detail aria-label="Umsatz schließen" title="Schließen (Esc)"><Icon Name="close" /></a>
+    </div>
+    <div class="scroll detail__body">
         <dl class="facts">
+            <div>
+                <dt class="sf-label label">Betrag</dt>
+                <dd class="facts__amount title"><AmountText Minor="Entry.AmountMinor" Currency="@Entry.Currency" Highlight="@(Entry.Kind == EntryKind.Income)" /></dd>
+            </div>
             @foreach (var (label, value, code) in Facts.Where(f => !string.IsNullOrWhiteSpace(f.Value)))
             {
-                <dt class="sf-label label">@label</dt>
-                <dd class="@(code ? "code" : null)">@value</dd>
+                <div>
+                    <dt class="sf-label label">@label</dt>
+                    <dd class="@(code ? "code" : null)">@value</dd>
+                </div>
+            }
+            @if (_same.Count > 1)
+            {
+                <div>
+                    <dt class="sf-label label">Mit dieser Gegenseite</dt>
+                    <dd>
+                        <a href="@State.Link("/umsaetze", ("partner", Entry.Partner), ("zeitraum", "alles"))">@Format.Count(_same.Count, "Umsatz", "Umsätze") anzeigen</a>
+                        <span class="sf-cell__sub caption">Seit @Format.Day(_same.Min(e => e.Date)), zusammen @Format.Amount(_same.Sum(e => e.AmountMinor), Entry.Currency)</span>
+                    </dd>
+                </div>
             }
         </dl>
-        @if (_same.Count > 1)
-        {
-            <h4 class="sf-label label">Mit dieser Gegenseite</h4>
-            <p>@Format.Count(_same.Count, "Umsatz", "Umsätze") seit @Format.Day(_same.Min(e => e.Date)), zusammen @Format.Amount(_same.Sum(e => e.AmountMinor), Entry.Currency).</p>
-            <p><a class="sf-btn body" href="@State.Link("/umsaetze", ("partner", Entry.Partner), ("zeitraum", "alles"))">Alle anzeigen</a></p>
-        }
     </div>
 </aside>
 

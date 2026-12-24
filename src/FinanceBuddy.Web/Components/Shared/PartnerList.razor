@@ -1,0 +1,59 @@
+@inject PageState State
+
+<nav class="partners" id="gegenseiten" aria-label="Gegenseiten">
+    <PanelHead Label="Gegenseiten" />
+    <div class="scroll">
+        <a class="sf-item partners__all" href="@Href(null)" aria-current="@(Selected is null ? "true" : null)">
+            <span class="sf-item__title body-strong">Alle Gegenseiten</span>
+            <span class="sf-item__meta caption">@Format.Count(Entries.Count, "Umsatz", "Umsätze")</span>
+        </a>
+        @foreach (var (title, items) in _groups.Where(g => g.Items.Count > 0))
+        {
+            <details open>
+                <summary class="sf-grouphead">
+                    <Icon Name="chevron-down" />
+                    <span class="sf-grouphead__title body-strong">@title</span>
+                    <span class="sf-count caption">@items.Count</span>
+                </summary>
+                <ul class="sf-list">
+                    @foreach (var item in items)
+                    {
+                        <li>
+                            <a class="sf-item" href="@Href(item.Name)" aria-current="@(string.Equals(item.Name, Selected, StringComparison.OrdinalIgnoreCase) ? "true" : null)">
+                                <span class="sf-item__title body-strong">@item.Name</span>
+                                <span class="sf-item__meta caption">@Format.Amount(item.SumMinor, Currency) · @Format.Count(item.Count, "Umsatz", "Umsätze")</span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            </details>
+        }
+    </div>
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Entry> Entries { get; set; } = [];
+    [Parameter, EditorRequired] public string Currency { get; set; } = "";
+    [Parameter] public string? Selected { get; set; }
+
+    private IReadOnlyList<(string Title, IReadOnlyList<Item> Items)> _groups = [];
+
+    private sealed record Item(string Name, int Count, long SumMinor, bool IsTransfer);
+
+    /// <summary>Jede Gegenseite steht nur einmal da, eingeordnet nach ihrer Summe. Vorgemerkte zählen nicht in die Summe.</summary>
+    protected override void OnParametersSet()
+    {
+        var items = Entries.GroupBy(e => e.Partner, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new Item(g.Key, g.Count(), g.Where(e => e.IsBooked).Sum(e => e.AmountMinor), g.All(e => e.IsTransfer)))
+            .OrderByDescending(i => Math.Abs(i.SumMinor)).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+            .ToLookup(i => i.IsTransfer ? EntryKind.Transfer : i.SumMinor > 0 ? EntryKind.Income : EntryKind.Expense);
+        _groups =
+        [
+            ("Ausgaben", [.. items[EntryKind.Expense]]),
+            ("Einnahmen", [.. items[EntryKind.Income]]),
+            ("Umbuchungen", [.. items[EntryKind.Transfer]]),
+        ];
+    }
+
+    private string Href(string? partner) => State.With(("partner", partner), ("umsatz", null), ("anzahl", null));
+}

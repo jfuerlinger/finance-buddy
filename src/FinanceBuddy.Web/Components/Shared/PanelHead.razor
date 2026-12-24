@@ -1,5 +1,9 @@
 <div class="sf-panelhead">
     <h2 class="sf-label label">@Label</h2>
+    @if (Title is not null)
+    {
+        <span class="sf-panelhead__title body-strong">@Title</span>
+    }
     @ChildContent
     @if (Hint is not null)
     {
@@ -9,6 +13,8 @@
 
 @code {
     [Parameter, EditorRequired] public string Label { get; set; } = "";
+    /// <summary>Was in diesem Panel gerade ausgewählt ist.</summary>
+    [Parameter] public string? Title { get; set; }
     [Parameter] public string? Hint { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
 }

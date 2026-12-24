@@ -19,17 +19,20 @@ else
             <Kpi Label="@($"Ausgaben {Format.ShortMonth(_current.Month)}")" Value="@Format.Amount(-_current.ExpenseMinor, State.Currency)" Note="@Average(m => -m.ExpenseMinor)" />
             <Kpi Label="@($"Überschuss {Format.ShortMonth(_current.Month)}")" Value="@Format.Amount(_current.NetMinor, State.Currency)" Note="@Average(m => m.NetMinor)" />
         </div>
+        <Gap />
         <section>
             <PanelHead Label="Saldo" Hint="@(_history.Count > 0 ? $"Seit {Format.Day(_history[0].Day)}, aus den Umsätzen zurückgerechnet" : null)" />
             <BalanceChart Points="_history" Currency="@State.Currency" />
         </section>
+        <Gap />
         <section>
             <PanelHead Label="Einnahmen und Ausgaben" Hint="Umbuchungen zählen nicht mit"><MonthLegend /></PanelHead>
             <MonthChart Months="_months" Currency="@State.Currency" />
         </section>
+        <Gap />
         <div class="split">
             <section>
-                <PanelHead Label="Größte Ausgaben"><a class="panellink" href="@State.Link("/auswertung")">Auswertung</a></PanelHead>
+                <PanelHead Label="Größte Ausgaben"><a class="sf-btn sf-btn--quiet body panellink" href="@State.Link("/auswertung")">Auswertung öffnen</a></PanelHead>
                 <table class="sf-grid body">
                     <caption class="sr-only">Größte Ausgaben der letzten zwölf Monate nach Gegenseite</caption>
                     <tbody>
@@ -49,8 +52,9 @@ else
                     </tbody>
                 </table>
             </section>
+            <div class="sf-splitter split__gap" aria-hidden="true"></div>
             <section>
-                <PanelHead Label="Letzte Umsätze"><a class="panellink" href="@State.Link("/umsaetze")">Alle Umsätze</a></PanelHead>
+                <PanelHead Label="Letzte Umsätze"><a class="sf-btn sf-btn--quiet body panellink" href="@State.Link("/umsaetze")">Umsätze öffnen</a></PanelHead>
                 <EntryTable Entries="_latest" Href="@(e => State.Link("/umsaetze", ("umsatz", e.Id.ToString())))" ShowAccount="false" />
             </section>
         </div>

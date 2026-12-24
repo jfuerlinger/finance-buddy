@@ -3,15 +3,15 @@ using FinanceBuddy.Banking;
 
 namespace FinanceBuddy.Web;
 
-/// <summary>Zahlen und Tage in österreichischer Schreibweise, unabhängig von der Einstellung des Servers.</summary>
+/// <summary>Zahlen und Tage in österreichischer Schreibweise, unabhängig von der Einstellung des Servers. Ohne Tausendertrennung, wie im Design-System.</summary>
 public static class Format
 {
     private static readonly CultureInfo Culture = CreateCulture();
 
-    /// <summary>Betrag mit Währung, zum Beispiel „−1.234,56 €“.</summary>
+    /// <summary>Betrag mit Währung, zum Beispiel „−1234,56 €“.</summary>
     public static string Amount(long minorUnits, string currency, bool plus = false) =>
         (plus && minorUnits > 0 ? "+" : "")
-        + Money.ToMajorUnits(minorUnits, currency).ToString("N" + Money.DecimalsOf(currency), Culture)
+        + Money.ToMajorUnits(minorUnits, currency).ToString("F" + Money.DecimalsOf(currency), Culture)
         + "\u00a0" + (currency == "EUR" ? "€" : currency);
 
     /// <summary>Liest einen eingetippten Betrag. Komma und Punkt gelten beide als Dezimalzeichen, Unlesbares schränkt nicht ein.</summary>
@@ -24,12 +24,12 @@ public static class Format
     /// <summary>Betrag ohne Nachkommastellen und Währung, für Achsen und dichte Tabellen.</summary>
     public static string Rounded(long minorUnits, string currency) =>
         decimal.Round(Money.ToMajorUnits(minorUnits, currency), MidpointRounding.AwayFromZero) is var value and not 0
-            ? value.ToString("N0", Culture)
+            ? value.ToString("F0", Culture)
             : "0";
 
     public static string Percent(decimal? share) => share is { } value ? value.ToString("P0", Culture) : "–";
 
-    public static string Count(int count, string one, string many) => $"{count.ToString("N0", Culture)} {(count == 1 ? one : many)}";
+    public static string Count(int count, string one, string many) => $"{count.ToString(Culture)} {(count == 1 ? one : many)}";
 
     public static string Day(DateOnly? day) => day?.ToString("dd.MM.yyyy", Culture) ?? "–";
 
@@ -51,7 +51,6 @@ public static class Format
     private static CultureInfo CreateCulture()
     {
         var culture = (CultureInfo)CultureInfo.GetCultureInfo("de-AT").Clone();
-        culture.NumberFormat.NumberGroupSeparator = ".";
         culture.NumberFormat.NegativeSign = "−";
         return CultureInfo.ReadOnly(culture);
     }

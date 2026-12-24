@@ -10,10 +10,10 @@
     {
         <input type="hidden" name="@PageState.PersonKey" value="@person" />
     }
-    <noscript><button class="sf-btn body">Anwenden</button></noscript>
+    <button class="sf-btn sf-btn--primary body">Anzeigen</button>
     @if (ResetHref is not null)
     {
-        <a class="sf-btn sf-btn--quiet body sf-filterbar__end" href="@ResetHref">Filter zurücksetzen</a>
+        <a class="sf-btn sf-btn--quiet body" href="@ResetHref">Filter zurücksetzen</a>
     }
 </form>
 
