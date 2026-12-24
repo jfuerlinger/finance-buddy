@@ -1,0 +1,96 @@
+# Regeln und Begründung: SECURITY.md
+# Dieselbe Liste nutzt scripts/check-forbidden-files.sh, um auch
+# erzwungene Dateien (git add -f) zu finden.
+
+# Schlüssel und Zertifikate (Enable Banking liefert <application-id>.pem)
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+
+# Konfiguration mit Geheimnissen
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.yml
+*.local.yaml
+*.local.toml
+secrets.json
+secrets.yml
+secrets.yaml
+secrets.toml
+credentials.json
+credentials.yml
+credentials.yaml
+credentials.toml
+/secrets/
+/.secrets/
+
+# Cloudflare Tunnel (Zugangsdaten liegen in ~/.cloudflared)
+.cloudflared/
+
+# Tokens und Sitzungen
+*.jwt
+*.token
+token.json
+tokens.json
+session.json
+sessions.json
+
+# Lokale Kontodaten, Datenbanken und Sicherungen
+/data/
+/exports/
+/imports/
+/backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.dump
+*.bak
+
+# Konto- und Depot-Exporte
+*.csv
+*.tsv
+*.xls
+*.xlsx
+*.ods
+*.pdf
+*.ofx
+*.qfx
+*.qif
+*.mt940
+*.sta
+*.camt
+*.camt.xml
+camt.*.xml
+
+# Ausnahme: erfundene Testdaten
+!**/fixtures/synthetic/*.csv
+!**/fixtures/synthetic/camt.*.xml
+
+# Protokolle können Tokens und API-Antworten enthalten
+*.log
+*.har
+
+# Abhängigkeiten und Build-Ergebnisse
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+TestResults/
+aspire-output/
+node_modules/
+dist/
+
+# Betriebssystem
+.DS_Store
+Thumbs.db
