@@ -1,0 +1,28 @@
+@* Eigenes, vollständiges Dokument: Es muss auch dann funktionieren, wenn die Datenbank nicht erreichbar ist. *@
+<!DOCTYPE html>
+<html lang="de-AT" data-theme="@Themes.Read(Http.Request)">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/" />
+    <title>Das hat nicht geklappt · Finance Buddy</title>
+    <link rel="stylesheet" href="@Assets["tokens.css"]" />
+    <link rel="stylesheet" href="@Assets["factory.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+</head>
+<body class="body">
+    <main class="notice">
+        <h1 class="display">Das hat nicht geklappt</h1>
+        <p>@Message</p>
+        <p class="notice__actions">
+            <a class="sf-btn sf-btn--primary" href="/einstellungen/verbindungen">Zu den Verbindungen</a>
+            <a class="sf-btn" href="/">Zur Übersicht</a>
+        </p>
+    </main>
+</body>
+</html>
+
+@code {
+    [CascadingParameter] private HttpContext Http { get; set; } = null!;
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+}

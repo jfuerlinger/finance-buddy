@@ -41,8 +41,9 @@ public sealed class WebFlowTests : IDisposable
         var id = account.GetProperty("id").GetInt64();
         var before = JsonDocument.Parse(await browser.GetStringAsync($"/accounts/{id}/transactions")).RootElement.GetArrayLength();
         Assert.True(before >= 5);
-        var rent = JsonDocument.Parse(await browser.GetStringAsync($"/accounts/{id}/transactions")).RootElement.EnumerateArray()
-            .Single(t => t.GetProperty("counterparty").GetString() == "Demo Hausverwaltung");
+        var joint = (await AccountsAsync(browser)).Single(a => a.GetProperty("iban").GetString() == "AT009999888877776666").GetProperty("id").GetInt64();
+        var rent = JsonDocument.Parse(await browser.GetStringAsync($"/accounts/{joint}/transactions")).RootElement.EnumerateArray()
+            .First(t => t.GetProperty("counterparty").GetString() == "Demo Hausverwaltung");
         Assert.Equal("DE89370400440532013000", rent.GetProperty("counterpartyAccount").GetString());
 
         var sync = await browser.PostAsync("/sync", null);

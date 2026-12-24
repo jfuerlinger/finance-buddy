@@ -1,0 +1,20 @@
+<div class="sf-field @Class">
+    <label class="sf-label label" for="f-@Name">@Label</label>
+    <div class="sf-control sf-control--icon">
+        <select class="sf-input body" id="f-@Name" name="@Name">
+            @foreach (var (value, text) in Options)
+            {
+                <option value="@value" selected="@(value == (Value ?? ""))">@text</option>
+            }
+        </select>
+        <Icon Name="chevron-down" />
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter, EditorRequired] public IEnumerable<(string Value, string Text)> Options { get; set; } = [];
+}

@@ -1,0 +1,85 @@
+@inherits LayoutComponentBase
+@inject PageState State
+@inject BankingSettings Settings
+
+<div class="app @(Http.Request.Cookies["sidebar"] == "closed" ? "is-collapsed" : null)">
+    <div class="edge" aria-hidden="true"></div>
+    <div class="sidebar" id="sidebar">
+        <div class="brand">
+            <span class="brand__logo"><Icon Name="logo" /></span>
+            <span class="title">Finance Buddy</span>
+            <button type="button" class="iconbtn" data-toggle-sidebar aria-label="Seitenleiste ein- oder ausklappen" title="Seitenleiste ein- oder ausklappen (Strg+B)">
+                <Icon Name="sidebar" />
+            </button>
+        </div>
+        @if (State.Path.StartsWith("/einstellungen"))
+        {
+            <nav class="sidebar__nav" aria-label="Einstellungen">
+                <NavItem Href="/" Icon="chevron-left" Text="Zurück" />
+                <h2 class="navgroup label">Haushalt</h2>
+                <NavItem Href="/einstellungen/verbindungen" Icon="link" Text="Verbindungen" />
+                <h2 class="navgroup label">Persönlich</h2>
+                <NavItem Href="/einstellungen/darstellung" Icon="contrast" Text="Darstellung" />
+            </nav>
+        }
+        else
+        {
+            <PersonSwitch />
+            <button type="button" class="searchbtn" data-open-palette>
+                <Icon Name="search" />
+                <span>Suchen…</span>
+                <kbd class="caption">Strg K</kbd>
+            </button>
+            <nav class="sidebar__nav" aria-label="Hauptnavigation">
+                <NavItem Href="/" Icon="overview" Text="Übersicht" />
+                <NavItem Href="/umsaetze" Icon="list" Text="Umsätze" />
+                <NavItem Href="/auswertung" Icon="chart" Text="Auswertung" />
+                @if (State.Household.Accounts.Count > 0)
+                {
+                    <h2 class="navgroup label">Konten</h2>
+                }
+                @foreach (var (account, balance) in State.Household.Accounts)
+                {
+                    <NavItem Href="@($"/konten/{account.Id}")" Icon="card" Text="@(account.Name ?? account.BankName)"
+                             Note="@(balance is null ? null : Format.Rounded(balance.AmountMinor, balance.Currency) + (balance.Currency == "EUR" ? " €" : " " + balance.Currency))" />
+                }
+            </nav>
+        }
+        <div class="sidebar__foot">
+            @if (!State.Path.StartsWith("/einstellungen"))
+            {
+                <NavItem Href="/einstellungen/verbindungen" Icon="settings" Text="Einstellungen" />
+            }
+            @if (Http.User.FindFirst("email")?.Value is { } email)
+            {
+                <div class="user caption" title="@email">
+                    <Avatar Name="@email" />
+                    <span class="ellipsis">@email</span>
+                </div>
+            }
+        </div>
+    </div>
+    <button type="button" class="backdrop" data-toggle-sidebar aria-label="Menü schließen"></button>
+    <main class="content">@Body</main>
+    <footer class="statusbar caption">
+        @if (Settings.UseDemoBank)
+        {
+            <span class="sf-tag sf-tag--blue">Demobank</span>
+            <span>Alle Daten sind erfunden.</span>
+        }
+        <a class="statusbar__end" href="/einstellungen/verbindungen">@LastSync</a>
+    </footer>
+    <Palette />
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext Http { get; set; } = null!;
+
+    /// <summary>Der älteste Abruf zählt: Neuer ist die Übersicht als Ganzes nicht.</summary>
+    private string LastSync => State.Household.Accounts.Select(a => a.Account.LastSyncedAt).ToList() switch
+    {
+        [] => "Noch kein Konto verbunden",
+        var times when times.Contains(null) => "Mindestens ein Konto wurde noch nie abgerufen",
+        var times => $"Stand {Format.Time(times.Min()!.Value)}",
+    };
+}

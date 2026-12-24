@@ -54,10 +54,11 @@ public sealed class CloudflareAccessTests : IDisposable
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(key), SecurityAlgorithms.RsaSha256),
         });
 
-    private async Task<HttpStatusCode> GetAccountsAsync(string? token, string header = CloudflareAccess.TokenHeader)
+    private async Task<HttpStatusCode> GetAccountsAsync(
+        string? token, string header = CloudflareAccess.TokenHeader, string path = "/accounts")
     {
         using var factory = CreateFactory("Production", configured: true);
-        var request = new HttpRequestMessage(HttpMethod.Get, "/accounts");
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (token is not null) request.Headers.TryAddWithoutValidation(header, token);
         return (await factory.CreateClient().SendAsync(request)).StatusCode;
     }
@@ -69,6 +70,20 @@ public sealed class CloudflareAccessTests : IDisposable
     [Fact]
     public async Task Ohne_Token_gibt_es_keine_Daten() =>
         Assert.Equal(HttpStatusCode.Unauthorized, await GetAccountsAsync(null));
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/umsaetze")]
+    [InlineData("/auswertung")]
+    [InlineData("/konten/1")]
+    [InlineData("/einstellungen/verbindungen")]
+    [InlineData("/gibt-es-nicht")]
+    public async Task Ohne_Token_gibt_es_keine_Seite(string path) =>
+        Assert.Equal(HttpStatusCode.Unauthorized, await GetAccountsAsync(null, path: path));
+
+    [Fact]
+    public async Task Mit_Token_erscheint_die_Uebersicht() =>
+        Assert.Equal(HttpStatusCode.OK, await GetAccountsAsync(Token(_rsa), path: "/"));
 
     [Fact]
     public async Task Token_in_anderem_Header_zaehlt_nicht() =>

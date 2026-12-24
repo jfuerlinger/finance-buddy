@@ -1,0 +1,142 @@
+@page "/einstellungen/verbindungen"
+@inject PageState State
+@inject BankingStore Store
+@inject BankingSettings Settings
+@inject HouseholdSync Sync
+@inject Func<string, EnableBankingClient> ClientFor
+
+<PageHead Title="Verbindungen" Sub="Konten des ganzen Haushalts">
+    @if (_accounts.Count > 0)
+    {
+        <form method="post" @formname="abrufen" @onsubmit="SyncAsync" data-enhance data-busy="Wird abgerufen…">
+            <button class="sf-btn sf-btn--primary body"><Icon Name="refresh" /><span>Jetzt abrufen</span></button>
+        </form>
+    }
+</PageHead>
+<div class="scroll">
+    @if (State.Value("verbunden") is { } linked && _outcomes is null)
+    {
+        <p class="message" role="status">@(linked == "ja"
+            ? "Das Konto ist verbunden und abgerufen."
+            : "Das Konto ist verbunden, aber mindestens ein Abruf hat nicht geklappt. Mit „Jetzt abrufen“ gleich noch einmal versuchen, die volle Historie gibt es nur kurz nach der Freigabe.")</p>
+    }
+    @if (_outcomes is not null)
+    {
+        <ul class="message" role="status">
+            @foreach (var outcome in _outcomes)
+            {
+                <li>@(outcome.Account.Name ?? outcome.Account.BankName): @(outcome.Error ?? (outcome.NewTransactions == 0 ? "Keine neuen Umsätze." : Format.Count(outcome.NewTransactions, "neuer Umsatz.", "neue Umsätze.")))</li>
+            }
+        </ul>
+    }
+    @if (_accounts.Count > 0)
+    {
+        <PanelHead Label="Konten" Hint="Höchstens vier Abrufe je Konto in 24 Stunden" />
+        <div class="sf-gridwrap">
+            <table class="sf-grid connections body">
+                <caption class="sr-only">Verbundene Konten</caption>
+                <thead>
+                    <tr>
+                        <th scope="col" class="body-strong">Konto</th>
+                        <th scope="col" class="body-strong">Personen</th>
+                        <th scope="col" class="body-strong">Letzter Abruf</th>
+                        <th scope="col" class="body-strong">Freigabe bis</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var account in _accounts)
+                    {
+                        <tr class="is-tall">
+                            <th scope="row">
+                                <span class="body-strong">@(account.Name ?? account.BankName)</span>
+                                <span class="sf-namecell__meta caption">@account.BankName @(account.Iban is { } iban ? "· " + Format.Iban(iban) : null)</span>
+                            </th>
+                            <td>@string.Join(", ", account.Owners)</td>
+                            <td>
+                                @if (account.LastSyncedAt is { } synced)
+                                {
+                                    @Format.Time(synced)
+                                }
+                                else
+                                {
+                                    <span class="sf-tag sf-tag--attention caption">Noch nie</span>
+                                }
+                            </td>
+                            <td>
+                                @Format.Day(DateOnly.FromDateTime(PageState.ToLocal(account.ValidUntil).DateTime))
+                                @if (account.ValidUntil <= State.Now)
+                                {
+                                    <span class="sf-tag sf-tag--critical caption">Abgelaufen</span>
+                                }
+                                else if (account.ValidUntil <= State.Now.AddDays(14))
+                                {
+                                    <span class="sf-tag sf-tag--attention caption">Läuft bald ab</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <PanelHead Label="Konto verbinden" Hint="Auch zum Erneuern einer Freigabe" />
+    @if (State.People.Count == 0)
+    {
+        <p class="empty">Es ist noch keine Person eingerichtet. Die Schritte stehen in der Anleitung docs/enable-banking.md.</p>
+    }
+    else
+    {
+        <form class="connect" method="get" action="/einstellungen/verbindungen" data-enhance data-autosubmit>
+            <SelectField Name="land" Label="Land der Bank" Value="@_country" Options="Countries" />
+            <noscript><button class="sf-btn body">Banken laden</button></noscript>
+        </form>
+        @if (_bankError is not null)
+        {
+            <p class="message message--error" role="alert">@_bankError</p>
+        }
+        @if (_banks.Count > 0)
+        {
+            <form class="connect" method="get" action="/connect">
+                <input type="hidden" name="country" value="@_country" />
+                <SelectField Name="person" Label="Person" Value="@State.People[0]" Options="State.People.Select(p => (p, p))" />
+                <SelectField Name="bank" Label="Bank" Class="field--wide" Options="_banks.Select(b => (b, b))" />
+                <button class="sf-btn sf-btn--primary body">Weiter zur Bank</button>
+            </form>
+            <p class="empty">Jede Person verbindet nur eigene Konten. Danach geht es zur Bank und nach der Freigabe hierher zurück.</p>
+        }
+    }
+</div>
+
+@code {
+    private static readonly (string, string)[] Countries = [("", "Land wählen"), ("AT", "Österreich"), ("DE", "Deutschland")];
+
+    private IReadOnlyList<StoredAccount> _accounts = [];
+    private IReadOnlyList<SyncOutcome>? _outcomes;
+    private string? _country;
+    private IReadOnlyList<string> _banks = [];
+    private string? _bankError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _accounts = Store.GetAccounts();
+        _country = Countries.FirstOrDefault(c => c.Item1 != "" && c.Item1 == State.Value("land")).Item1;
+        if (_country is null || State.People.Count == 0)
+            return;
+
+        // Die Liste kommt von Enable Banking, deshalb erst nach der Wahl des Landes.
+        try
+        {
+            _banks = [.. (await ClientFor(Settings.AnyApplicationId).GetBanksAsync(_country)).Select(b => b.Name).Order(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception error) when (ErrorResponses.StatusOf(error) is not null)
+        {
+            _bankError = ErrorResponses.Explain(error);
+        }
+    }
+
+    private async Task SyncAsync()
+    {
+        _outcomes = await Sync.RunAsync(_accounts);
+        _accounts = Store.GetAccounts();
+    }
+}

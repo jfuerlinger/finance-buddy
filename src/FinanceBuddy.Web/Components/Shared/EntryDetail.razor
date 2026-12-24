@@ -1,0 +1,55 @@
+@inject PageState State
+
+<aside class="detail" aria-label="Umsatz">
+    <div class="sf-panelhead">
+        <h2 class="sf-label label">Umsatz</h2>
+        <a class="iconbtn sf-panelhead__hint" href="@CloseHref" data-close-detail aria-label="Umsatz schließen" title="Schließen (Esc)"><Icon Name="close" /></a>
+    </div>
+    <div class="scroll detail__body">
+        <h3 class="title">@Entry.Partner</h3>
+        <p class="detail__amount display"><AmountText Minor="Entry.AmountMinor" Currency="@Entry.Currency" Highlight="@(Entry.Kind == EntryKind.Income)" /></p>
+        @if (!Entry.IsBooked)
+        {
+            <p><span class="sf-tag caption">Vorgemerkt</span></p>
+        }
+        @if (Entry.IsTransfer)
+        {
+            <p><span class="sf-tag sf-tag--blue caption">Umbuchung im Haushalt</span></p>
+        }
+        <dl class="facts">
+            @foreach (var (label, value, code) in Facts.Where(f => !string.IsNullOrWhiteSpace(f.Value)))
+            {
+                <dt class="sf-label label">@label</dt>
+                <dd class="@(code ? "code" : null)">@value</dd>
+            }
+        </dl>
+        @if (_same.Count > 1)
+        {
+            <h4 class="sf-label label">Mit dieser Gegenseite</h4>
+            <p>@Format.Count(_same.Count, "Umsatz", "Umsätze") seit @Format.Day(_same.Min(e => e.Date)), zusammen @Format.Amount(_same.Sum(e => e.AmountMinor), Entry.Currency).</p>
+            <p><a class="sf-btn body" href="@State.Link("/umsaetze", ("partner", Entry.Partner), ("zeitraum", "alles"))">Alle anzeigen</a></p>
+        }
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public Entry Entry { get; set; } = null!;
+    [Parameter, EditorRequired] public string CloseHref { get; set; } = "";
+
+    private IReadOnlyList<Entry> _same = [];
+
+    private IEnumerable<(string Label, string? Value, bool Code)> Facts =>
+    [
+        ("Buchungstag", Format.Day(Entry.Transaction.BookingDate), false),
+        ("Wertstellung", Entry.Transaction.ValueDate is { } day ? Format.Day(day) : null, false),
+        ("Konto", $"{Entry.Account.Name ?? Entry.Account.BankName} · {string.Join(", ", Entry.Account.Owners)}", false),
+        ("Text", Entry.Transaction.Description, false),
+        ("Gegenkonto", Entry.Transaction.CounterpartyAccount is { } iban ? Format.Iban(iban) : null, true),
+        ("Buchungsart", Entry.Transaction.BankCode, false),
+        ("Referenz", Entry.Transaction.Reference, true),
+        ("Händlerkategorie", Entry.Transaction.MerchantCategory, false),
+    ];
+
+    protected override void OnParametersSet() => _same =
+        [.. State.Household.Entries.Where(e => e.IsBooked && e.Currency == Entry.Currency && string.Equals(e.Partner, Entry.Partner, StringComparison.OrdinalIgnoreCase))];
+}

@@ -1,0 +1,37 @@
+@inject PageState State
+
+<dialog id="palette" class="palette" aria-label="Suchen">
+    <form method="get" action="/umsaetze" data-enhance role="search">
+        <Icon Name="search" />
+        <input name="q" class="body" autocomplete="off" placeholder="Umsätze suchen oder zu einer Seite springen" aria-label="Suchbegriff" />
+        <input type="hidden" name="zeitraum" value="alles" />
+        @if (State.Person is { } person)
+        {
+            <input type="hidden" name="@PageState.PersonKey" value="@person" />
+        }
+        <kbd class="caption">Esc</kbd>
+    </form>
+    <ul>
+        <li data-search-entries hidden><button type="button" class="navitem"><Icon Name="list" /><span class="ellipsis"></span></button></li>
+        @foreach (var (href, icon, text, place) in Targets)
+        {
+            <li data-target="@($"{text} {place}".ToLowerInvariant())">
+                <a class="navitem" href="@State.Link(href)">
+                    <Icon Name="@icon" /><span class="ellipsis">@text</span><span class="navitem__note caption">@place</span>
+                </a>
+            </li>
+        }
+    </ul>
+</dialog>
+
+@code {
+    private IEnumerable<(string Href, string Icon, string Text, string Place)> Targets =>
+    [
+        ("/", "overview", "Übersicht", "Seite"),
+        ("/umsaetze", "list", "Umsätze", "Seite"),
+        ("/auswertung", "chart", "Auswertung", "Seite"),
+        .. State.Household.Accounts.Select(a => ($"/konten/{a.Account.Id}", "card", a.Account.Name ?? a.Account.BankName, "Konto · " + a.Account.BankName)),
+        ("/einstellungen/verbindungen", "link", "Verbindungen", "Einstellungen"),
+        ("/einstellungen/darstellung", "contrast", "Darstellung", "Einstellungen"),
+    ];
+}

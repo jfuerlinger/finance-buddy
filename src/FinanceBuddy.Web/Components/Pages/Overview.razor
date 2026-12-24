@@ -1,0 +1,94 @@
+@page "/"
+@inject PageState State
+
+<PageHead Title="Übersicht" Sub="@(State.Person ?? "Ganzer Haushalt")" />
+@if (State.Household.Accounts.Count == 0)
+{
+    <NoAccounts />
+}
+else
+{
+    <div class="scroll">
+        @if (State.Household.Currencies.Count > 1)
+        {
+            <FilterForm />
+        }
+        <div class="kpis">
+            <Kpi Label="Gesamtsaldo" Value="@Format.Amount(_total, State.Currency)" Note="@Format.Count(_withBalance, "Konto", "Konten")" />
+            <Kpi Label="@($"Einnahmen {Format.ShortMonth(_current.Month)}")" Value="@Format.Amount(_current.IncomeMinor, State.Currency)" Note="@Average(m => m.IncomeMinor)" />
+            <Kpi Label="@($"Ausgaben {Format.ShortMonth(_current.Month)}")" Value="@Format.Amount(-_current.ExpenseMinor, State.Currency)" Note="@Average(m => -m.ExpenseMinor)" />
+            <Kpi Label="@($"Überschuss {Format.ShortMonth(_current.Month)}")" Value="@Format.Amount(_current.NetMinor, State.Currency)" Note="@Average(m => m.NetMinor)" />
+        </div>
+        <section>
+            <PanelHead Label="Saldo" Hint="@(_history.Count > 0 ? $"Seit {Format.Day(_history[0].Day)}, aus den Umsätzen zurückgerechnet" : null)" />
+            <BalanceChart Points="_history" Currency="@State.Currency" />
+        </section>
+        <section>
+            <PanelHead Label="Einnahmen und Ausgaben" Hint="Umbuchungen zählen nicht mit"><MonthLegend /></PanelHead>
+            <MonthChart Months="_months" Currency="@State.Currency" />
+        </section>
+        <div class="split">
+            <section>
+                <PanelHead Label="Größte Ausgaben"><a class="panellink" href="@State.Link("/auswertung")">Auswertung</a></PanelHead>
+                <table class="sf-grid body">
+                    <caption class="sr-only">Größte Ausgaben der letzten zwölf Monate nach Gegenseite</caption>
+                    <tbody>
+                        @foreach (var partner in _partners)
+                        {
+                            <tr class="is-tall entry">
+                                <th scope="row" class="entries__partner">
+                                    <a class="entry__open body-strong ellipsis" href="@State.Link("/umsaetze", ("partner", partner.Partner), ("art", "ausgaben"))">@partner.Partner</a>
+                                    <span class="sf-namecell__meta caption">@Format.Count(partner.Count, "Umsatz", "Umsätze") in 12 Monaten</span>
+                                </th>
+                                <td>
+                                    @Format.Amount(-partner.SumMinor, State.Currency)
+                                    <span class="sf-cell__sub caption">@Format.Percent((decimal)partner.SumMinor / _expenses)</span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </section>
+            <section>
+                <PanelHead Label="Letzte Umsätze"><a class="panellink" href="@State.Link("/umsaetze")">Alle Umsätze</a></PanelHead>
+                <EntryTable Entries="_latest" Href="@(e => State.Link("/umsaetze", ("umsatz", e.Id.ToString())))" ShowAccount="false" />
+            </section>
+        </div>
+    </div>
+}
+
+@code {
+    private long _total;
+    private int _withBalance;
+    private IReadOnlyList<MonthTotal> _months = [];
+    private MonthTotal _current = null!;
+    private IReadOnlyList<BalancePoint> _history = [];
+    private IReadOnlyList<PartnerTotal> _partners = [];
+    private long _expenses;
+    private IReadOnlyList<Entry> _latest = [];
+
+    protected override void OnInitialized()
+    {
+        var (household, currency) = (State.Household, State.Currency);
+        var balances = household.Accounts.Select(a => a.Balance).Where(b => b?.Currency == currency).ToList();
+        _total = balances.Sum(b => b!.AmountMinor);
+        _withBalance = balances.Count;
+
+        var months = Statistics.LastMonths(State.Today, 12);
+        _months = Statistics.ByMonth(household.Entries, months, currency);
+        _current = _months[^1];
+        _history = Statistics.BalanceHistory(household.Accounts, household.Entries, currency, months[0], State.Today);
+
+        var partners = Statistics.ByPartner(household.Entries, months, currency, EntryKind.Expense);
+        _expenses = partners.Sum(p => p.SumMinor);
+        _partners = [.. partners.Take(8)];
+        _latest = [.. household.Entries.Where(e => e.Currency == currency).Take(8)];
+    }
+
+    /// <summary>Durchschnitt der vollen Monate, in denen es Umsätze gab. Der laufende Monat würde ihn verzerren.</summary>
+    private string? Average(Func<MonthTotal, long> value)
+    {
+        var full = _months.SkipLast(1).SkipWhile(m => m is { IncomeMinor: 0, ExpenseMinor: 0 }).Skip(1).ToList();
+        return full.Count == 0 ? null : $"Ø {Format.Amount((long)full.Average(value), State.Currency)} im Monat";
+    }
+}

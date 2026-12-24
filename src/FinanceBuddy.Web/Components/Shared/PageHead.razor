@@ -1,0 +1,16 @@
+<PageTitle>@Title · Finance Buddy</PageTitle>
+<header class="pagehead">
+    <button type="button" class="iconbtn pagehead__menu" data-toggle-sidebar aria-label="Menü öffnen"><Icon Name="menu" /></button>
+    <h1 class="title">@Title</h1>
+    <span class="pagehead__sub caption">@Sub</span>
+    @if (ChildContent is not null)
+    {
+        <div class="pagehead__end">@ChildContent</div>
+    }
+</header>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Sub { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

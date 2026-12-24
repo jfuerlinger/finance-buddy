@@ -6,8 +6,6 @@ public static class BankingEndpoints
 {
     public static void MapBankingEndpoints(this WebApplication app)
     {
-        app.MapGet("/", () => Results.Redirect("/accounts"));
-
         app.MapGet("/people", (BankingStore store) => store.GetPeople().Select(p => p.Name));
 
         app.MapGet("/banks", async (string country, BankingSettings settings, Func<string, EnableBankingClient> clientFor, CancellationToken ct) =>
@@ -24,8 +22,8 @@ public static class BankingEndpoints
 
         app.MapGet("/callback", CompleteAsync);
 
-        app.MapPost("/sync", async (BankingStore store, AccountSync sync, CancellationToken ct) =>
-            await SyncAsync(store.GetAccounts(), sync, afterAuthorization: false, ct));
+        app.MapPost("/sync", async (BankingStore store, HouseholdSync sync, CancellationToken ct) =>
+            Describe(await sync.RunAsync(store.GetAccounts(), ct: ct)));
 
         app.MapGet("/accounts", (string? person, BankingStore store, TimeProvider time) => store.GetAccounts()
             .Where(account => person is null || account.Owners.Any(owner => BankingStore.SameName(owner, person)))
@@ -58,7 +56,7 @@ public static class BankingEndpoints
     }
 
     private static async Task<IResult> CompleteAsync(
-        string? code, string? state, string? error, AccountLinker linker, AccountSync sync, CancellationToken ct)
+        string? code, string? state, string? error, HttpRequest request, AccountLinker linker, HouseholdSync sync, CancellationToken ct)
     {
         if (error is not null)
             throw new LinkException($"Die Bank hat die Freigabe nicht erteilt ({error}).");
@@ -66,29 +64,17 @@ public static class BankingEndpoints
             throw new LinkException("In der Rückleitung fehlen code oder state.");
 
         // Sofort abrufen: Die volle Historie gibt es oft nur kurz nach der Freigabe, bei N26 15 Minuten lang.
-        return await SyncAsync(await linker.CompleteAsync(code, state, ct), sync, afterAuthorization: true, ct);
+        var outcomes = await sync.RunAsync(await linker.CompleteAsync(code, state, ct), afterAuthorization: true, ct);
+        if (!ErrorResponses.WantsPage(request))
+            return Describe(outcomes);
+
+        var failed = outcomes.Any(o => o.Error is not null);
+        return Results.Redirect("/einstellungen/verbindungen?verbunden=" + (failed ? "unvollstaendig" : "ja"));
     }
 
-    /// <summary>Ein Fehler bei einem Konto hält die übrigen nicht auf.</summary>
-    private static async Task<IResult> SyncAsync(
-        IReadOnlyList<StoredAccount> accounts, AccountSync sync, bool afterAuthorization, CancellationToken ct)
-    {
-        var results = new List<object>();
-        var status = StatusCodes.Status200OK;
-        foreach (var account in accounts)
-        {
-            try
-            {
-                var result = await sync.SyncAsync(account, afterAuthorization, ct);
-                results.Add(new { account.Id, account.Owners, Bank = account.BankName, result.NewTransactions });
-            }
-            catch (Exception error) when (ErrorResponses.StatusOf(error) is { } failure)
-            {
-                status = failure;
-                results.Add(new { account.Id, account.Owners, Bank = account.BankName, Error = ErrorResponses.Explain(error) });
-            }
-        }
-
-        return Results.Json(results, statusCode: status);
-    }
+    private static IResult Describe(IReadOnlyList<SyncOutcome> outcomes) => Results.Json(
+        outcomes.Select(o => o.Error is null
+            ? (object)new { o.Account.Id, o.Account.Owners, Bank = o.Account.BankName, o.NewTransactions }
+            : new { o.Account.Id, o.Account.Owners, Bank = o.Account.BankName, o.Error }),
+        statusCode: outcomes.LastOrDefault(o => o.FailureStatus is not null)?.FailureStatus ?? StatusCodes.Status200OK);
 }

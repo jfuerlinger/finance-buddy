@@ -24,7 +24,8 @@ public sealed record StoredTransaction(
 /// <summary>Speichert Freigaben, Konten, Salden und Umsätze in einer lokalen SQLite-Datei.</summary>
 public sealed class BankingStore : IDisposable
 {
-    private const string Booked = "BOOK";
+    /// <summary>Status einer gebuchten, also endgültigen Buchung.</summary>
+    public const string Booked = "BOOK";
 
     // Bei jeder Änderung an Schema.sql, die bestehende Datenbanken betrifft, um eins erhöhen.
     private const int SchemaVersion = 1;
@@ -248,22 +249,34 @@ public sealed class BankingStore : IDisposable
             ("$account", accountId));
     }
 
+    private const string TransactionColumns =
+        "status, booking_date, amount_minor, currency, counterparty, description, value_date, counterparty_account, bank_code, reference, merchant_category";
+
     public IReadOnlyList<StoredTransaction> GetTransactions(long accountId, int limit = int.MaxValue)
     {
         using var connection = Open();
-        return Query(connection, """
-            SELECT status, booking_date, amount_minor, currency, counterparty, description,
-                   value_date, counterparty_account, bank_code, reference, merchant_category
+        return Query(connection, $"""
+            SELECT {TransactionColumns}
             FROM transactions
             WHERE account_id = $account AND removed_at IS NULL
             ORDER BY booking_date IS NOT NULL, booking_date DESC, id
             LIMIT $limit
             """,
-            row => new StoredTransaction(
-                row.GetString(0), DateOrNull(row, 1), row.GetInt64(2), row.GetString(3), TextOrNull(row, 4), TextOrNull(row, 5),
-                DateOrNull(row, 6), TextOrNull(row, 7), TextOrNull(row, 8), TextOrNull(row, 9), TextOrNull(row, 10)),
+            ReadTransaction,
             ("$account", accountId), ("$limit", limit));
     }
+
+    /// <summary>Alle gültigen Umsätze aller Konten, für Auswertungen über den ganzen Haushalt.</summary>
+    public IReadOnlyList<(long Id, long AccountId, StoredTransaction Transaction)> GetAllTransactions()
+    {
+        using var connection = Open();
+        return Query(connection, $"SELECT {TransactionColumns}, id, account_id FROM transactions WHERE removed_at IS NULL",
+            row => (row.GetInt64(11), row.GetInt64(12), ReadTransaction(row)));
+    }
+
+    private static StoredTransaction ReadTransaction(SqliteDataReader row) => new(
+        row.GetString(0), DateOrNull(row, 1), row.GetInt64(2), row.GetString(3), TextOrNull(row, 4), TextOrNull(row, 5),
+        DateOrNull(row, 6), TextOrNull(row, 7), TextOrNull(row, 8), TextOrNull(row, 9), TextOrNull(row, 10));
 
     public void Dispose()
     {

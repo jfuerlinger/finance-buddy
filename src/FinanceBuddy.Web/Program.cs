@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using FinanceBuddy.Banking;
 using FinanceBuddy.Banking.Demo;
 using FinanceBuddy.Web;
+using FinanceBuddy.Web.Components;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -31,11 +32,18 @@ builder.Services.AddSingleton<Func<string, EnableBankingClient>>(services =>
 });
 builder.Services.AddSingleton<AccountLinker>();
 builder.Services.AddSingleton<AccountSync>();
+builder.Services.AddSingleton<HouseholdSync>();
+builder.Services.AddScoped<PageState>();
+// Die Seiten entstehen vollständig am Server, ohne dauerhafte Verbindung zum Browser.
+builder.Services.AddRazorComponents();
 
 var app = builder.Build();
 
 app.Use(ErrorResponses.Handle);
+app.UseStatusCodePagesWithReExecute("/nicht-gefunden");
+app.MapStaticAssets();
 app.MapBankingEndpoints();
+app.MapRazorComponents<App>();
 app.Run();
 
 public partial class Program;

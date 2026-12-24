@@ -1,0 +1,17 @@
+<div class="chart" role="img" aria-label="@Label" style="--chart-height: @(Height)px">
+    @foreach (var tick in Scale.Ticks)
+    {
+        <div class="chart__grid @(tick == 0 ? "chart__grid--zero" : null)" style="top: @Format.Css(Scale.Top(tick))%">
+            <span class="caption">@Format.Rounded(tick, Currency)</span>
+        </div>
+    }
+    <div class="chart__plot">@ChildContent</div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Scale Scale { get; set; } = null!;
+    [Parameter, EditorRequired] public string Currency { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public int Height { get; set; } = 200;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

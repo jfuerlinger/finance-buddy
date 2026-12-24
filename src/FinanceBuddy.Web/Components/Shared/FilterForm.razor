@@ -1,0 +1,23 @@
+@inject PageState State
+
+<form class="sf-filterbar" method="get" action="@State.Path" aria-label="Filter" data-enhance data-autosubmit>
+    @ChildContent
+    @if (State.Household.Currencies.Count > 1)
+    {
+        <SelectField Name="@PageState.CurrencyKey" Label="Währung" Value="@State.Currency" Options="State.Household.Currencies.Select(c => (c, c))" />
+    }
+    @if (State.Person is { } person)
+    {
+        <input type="hidden" name="@PageState.PersonKey" value="@person" />
+    }
+    <noscript><button class="sf-btn body">Anwenden</button></noscript>
+    @if (ResetHref is not null)
+    {
+        <a class="sf-btn sf-btn--quiet body sf-filterbar__end" href="@ResetHref">Filter zurücksetzen</a>
+    }
+</form>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? ResetHref { get; set; }
+}

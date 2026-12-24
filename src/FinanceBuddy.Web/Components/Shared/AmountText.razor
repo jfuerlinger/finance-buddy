@@ -1,0 +1,9 @@
+<span class="@(Minor > 0 && Highlight ? "amount amount--in" : "amount")">@Format.Amount(Minor, Currency, plus: Highlight)</span>
+
+@code {
+    [Parameter, EditorRequired] public long Minor { get; set; }
+    [Parameter, EditorRequired] public string Currency { get; set; } = "";
+
+    /// <summary>Eingänge mit Plus und Farbe. Umbuchungen und Summen bleiben neutral.</summary>
+    [Parameter] public bool Highlight { get; set; }
+}

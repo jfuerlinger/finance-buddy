@@ -13,7 +13,7 @@ public static class Money
         ["BHD"] = 3, ["IQD"] = 3, ["JOD"] = 3, ["KWD"] = 3, ["LYD"] = 3, ["OMR"] = 3, ["TND"] = 3,
     };
 
-    private static int DecimalsOf(string currency) => UnusualDecimals.GetValueOrDefault(currency, 2);
+    public static int DecimalsOf(string currency) => UnusualDecimals.GetValueOrDefault(currency, 2);
 
     private static decimal Factor(string currency) => DecimalsOf(currency) switch { 0 => 1m, 3 => 1000m, _ => 100m };
 
@@ -42,6 +42,9 @@ public static class Money
         };
     }
 
+    /// <summary>Betrag in der Währung selbst, bei Euro also in Euro statt Cent.</summary>
+    public static decimal ToMajorUnits(long minorUnits, string currency) => minorUnits / Factor(currency);
+
     public static string Format(long minorUnits, string currency) =>
-        (minorUnits / Factor(currency)).ToString("F" + DecimalsOf(currency), CultureInfo.InvariantCulture) + " " + currency;
+        ToMajorUnits(minorUnits, currency).ToString("F" + DecimalsOf(currency), CultureInfo.InvariantCulture) + " " + currency;
 }

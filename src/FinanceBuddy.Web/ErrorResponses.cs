@@ -1,4 +1,6 @@
 using FinanceBuddy.Banking;
+using FinanceBuddy.Web.Components;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace FinanceBuddy.Web;
 
@@ -14,9 +16,16 @@ public static class ErrorResponses
         catch (Exception error) when (StatusOf(error) is { } status)
         {
             context.Response.StatusCode = status;
-            await context.Response.WriteAsJsonAsync(new { error = Explain(error) });
+            if (WantsPage(context.Request))
+                await new RazorComponentResult<ErrorPage>(new { Message = Explain(error) }) { StatusCode = status }.ExecuteAsync(context);
+            else
+                await context.Response.WriteAsJsonAsync(new { error = Explain(error) });
         }
     }
+
+    /// <summary>Browser bekommen eine Seite, Skripte und das Aspire-Dashboard weiterhin JSON.</summary>
+    public static bool WantsPage(HttpRequest request) =>
+        request.GetTypedHeaders().Accept.Any(type => type.MediaType == "text/html");
 
     public static int? StatusOf(Exception error) => error switch
     {
@@ -29,7 +38,7 @@ public static class ErrorResponses
 
     public static string Explain(Exception error) => error switch
     {
-        EnableBankingException { ErrorCode: "EXPIRED_SESSION" } => "Die Freigabe ist abgelaufen. Bitte das Konto über /connect neu freigeben.",
+        EnableBankingException { ErrorCode: "EXPIRED_SESSION" } => "Die Freigabe ist abgelaufen. Bitte das Konto unter „Einstellungen“ neu verbinden.",
         EnableBankingException { StatusCode: 429 } => "Die Bank lässt gerade keine weiteren Abrufe zu. Bitte in etwa sechs Stunden erneut versuchen.",
         _ => error.Message,
     };
