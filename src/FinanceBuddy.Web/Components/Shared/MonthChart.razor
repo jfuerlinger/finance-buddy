@@ -13,7 +13,7 @@ else
                 <a class="bars__month @(index >= Months.Count / 2 ? "chart__slot--late" : null)" href="@State.MonthLink(month.Month, Parameters)" aria-label="@($"{Format.Month(month.Month)}: Einnahmen {Format.Amount(month.IncomeMinor, Currency)}, Ausgaben {Format.Amount(-month.ExpenseMinor, Currency)}. Umsätze öffnen")">
                     <span class="bars__in" style="top: @Format.Css(Scale.Top(month.IncomeMinor))%; bottom: @Format.Css(100 - Scale.Top(0))%"></span>
                     <span class="bars__out" style="top: @Format.Css(Scale.Top(0))%; bottom: @Format.Css(100 - Scale.Top(month.ExpenseMinor))%"></span>
-                    <span class="chart__tip caption">
+                    <span class="chart__tip sf-tip__bubble caption">
                         <strong>@Format.Month(month.Month)</strong>
                         <span>Einnahmen <b>@Format.Amount(month.IncomeMinor, Currency)</b></span>
                         <span>Ausgaben <b>@Format.Amount(-month.ExpenseMinor, Currency)</b></span>

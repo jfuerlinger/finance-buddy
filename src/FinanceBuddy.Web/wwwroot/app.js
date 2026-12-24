@@ -13,6 +13,11 @@
     document.cookie = `sidebar=${closed ? 'closed' : 'open'}; path=/; max-age=31536000; samesite=lax`;
   }
 
+  function toggleList() {
+    const closed = document.querySelector('.app').classList.toggle('is-listless');
+    document.cookie = `liste=${closed ? 'closed' : 'open'}; path=/; max-age=31536000; samesite=lax`;
+  }
+
   function openPalette() {
     document.querySelector('.app').classList.remove('is-open');
     const dialog = palette();
@@ -33,6 +38,9 @@
 
   document.addEventListener('click', e => {
     if (e.target.closest('[data-toggle-sidebar]')) toggleSidebar();
+    if (e.target.closest('[data-toggle-list]')) toggleList();
+    const filter = e.target.closest('[data-toggle-filter]');
+    if (filter) filter.setAttribute('aria-expanded', filter.closest('form').classList.toggle('is-open'));
     if (e.target.closest('[data-open-palette]')) openPalette();
     if (e.target.closest('[data-search-entries]')) palette().querySelector('form').requestSubmit();
     if (e.target === palette() || e.target.closest('#palette a')) palette().close();

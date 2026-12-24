@@ -2,12 +2,11 @@
 @inject PageState State
 @inject BankingSettings Settings
 
-<div class="app @(Http.Request.Cookies["sidebar"] == "closed" ? "is-collapsed" : null)">
+<div class="app @(Http.Request.Cookies["sidebar"] == "closed" ? "is-collapsed" : null) @(Http.Request.Cookies["liste"] == "closed" ? "is-listless" : null)">
     <div class="edge" aria-hidden="true"></div>
     <div class="sidebar" id="sidebar">
         <div class="brand">
-            <span class="brand__logo"><Icon Name="logo" /></span>
-            <span class="title">Finance Buddy</span>
+            <span class="body-strong">Finance Buddy</span>
             <button type="button" class="iconbtn" data-toggle-sidebar aria-label="Seitenleiste ein- oder ausklappen" title="Seitenleiste ein- oder ausklappen (Strg+B)">
                 <Icon Name="sidebar" />
             </button>
@@ -36,7 +35,7 @@
                 <NavItem Href="/auswertung" Icon="chart" Text="Auswertung" />
                 @if (State.Household.Accounts.Count > 0)
                 {
-                    <h2 class="navgroup label">Konten</h2>
+                    <h2 class="navgroup label">Konten <span class="sf-count caption">@State.Household.Accounts.Count</span></h2>
                 }
                 @foreach (var (account, balance) in State.Household.Accounts)
                 {

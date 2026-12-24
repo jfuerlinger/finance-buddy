@@ -79,6 +79,10 @@
             </table>
         </div>
     }
+    @if (_accounts.Count > 0)
+    {
+        <Gap />
+    }
     <PanelHead Label="Konto verbinden" Hint="Auch zum Erneuern einer Freigabe" />
     @if (State.People.Count == 0)
     {

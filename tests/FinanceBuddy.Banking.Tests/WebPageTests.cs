@@ -60,9 +60,27 @@ public sealed class WebPageTests : IDisposable
         var page = await ReadAsync("/umsaetze?q=cafe");
 
         Assert.Contains("2 Umsätze", page);
+        Assert.Contains("−7,00\u00a0€ · 2 Umsätze", page);
         Assert.Contains("Demo Café", page);
         Assert.DoesNotContain("Demo Supermarkt", page);
     }
+
+    [Fact]
+    public async Task Gewaehlte_Gegenseite_filtert_die_Umsaetze_und_die_Liste_bleibt_vollstaendig()
+    {
+        await ConnectAsync("Anna");
+
+        var page = await ReadAsync("/umsaetze?partner=demo%20café");
+
+        Assert.Contains("umsatz=", page);
+        Assert.Equal(2, page.Split("entry__open").Length - 1);
+        Assert.Contains(">Demo Supermarkt<", page);
+        Assert.Equal(1, page.Split("class=\"sf-item\"").Count(part => part.Split('>')[0].Contains("aria-current=\"true\"")));
+    }
+
+    [Fact]
+    public async Task Ohne_Wahl_erscheint_die_Seite_hell() =>
+        Assert.Contains("data-theme=\"light\"", await ReadAsync("/"));
 
     [Fact]
     public async Task Person_schraenkt_die_Konten_ein()

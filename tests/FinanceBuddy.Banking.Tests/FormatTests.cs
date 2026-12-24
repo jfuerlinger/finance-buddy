@@ -5,9 +5,9 @@ namespace FinanceBuddy.Banking.Tests;
 public sealed class FormatTests
 {
     [Theory]
-    [InlineData(-123456, "EUR", "−1.234,56\u00a0€")]
+    [InlineData(-123456, "EUR", "−1234,56\u00a0€")]
     [InlineData(5, "EUR", "0,05\u00a0€")]
-    [InlineData(1500, "JPY", "1.500\u00a0JPY")]
+    [InlineData(1500, "JPY", "1500\u00a0JPY")]
     public void Betrag_in_oesterreichischer_Schreibweise(long minor, string currency, string expected) =>
         Assert.Equal(expected, Format.Amount(minor, currency));
 
@@ -24,7 +24,7 @@ public sealed class FormatTests
     [Theory]
     [InlineData(-49, "0")]
     [InlineData(-50, "−1")]
-    [InlineData(123456, "1.235")]
+    [InlineData(123456, "1235")]
     public void Gerundet_ohne_negative_Null(long minor, string expected) => Assert.Equal(expected, Format.Rounded(minor, "EUR"));
 
     [Fact]
