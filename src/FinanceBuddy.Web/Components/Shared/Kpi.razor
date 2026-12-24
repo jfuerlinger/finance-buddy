@@ -1,0 +1,11 @@
+<div class="kpi">
+    <div class="sf-label label">@Label</div>
+    <div class="kpi__value">@Value</div>
+    <div class="kpi__note caption">@Note</div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public string? Note { get; set; }
+}

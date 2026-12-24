@@ -1,0 +1,14 @@
+<div class="sf-panelhead">
+    <h2 class="sf-label label">@Label</h2>
+    @ChildContent
+    @if (Hint is not null)
+    {
+        <div class="sf-panelhead__hint caption">@Hint</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

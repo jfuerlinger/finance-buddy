@@ -1,0 +1,78 @@
+@inject PageState State
+
+<table class="sf-grid entries body">
+    <caption class="sr-only">Umsätze</caption>
+    <thead>
+        <tr>
+            <th scope="col" class="body-strong entries__date">Datum</th>
+            <th scope="col" class="body-strong entries__partner">Gegenseite</th>
+            @if (ShowAccount)
+            {
+                <th scope="col" class="body-strong entries__account">Konto</th>
+            }
+            <th scope="col" class="body-strong">Betrag</th>
+        </tr>
+    </thead>
+    @foreach (var group in Groups)
+    {
+        <tbody>
+            @if (MonthTotals is not null)
+            {
+                <tr class="is-group">
+                    <th scope="rowgroup" colspan="2" class="body-strong entries__month">@(group.Key is { } month ? Format.Month(month) : "Vorgemerkt")</th>
+                    @if (ShowAccount)
+                    {
+                        <td class="entries__account"></td>
+                    }
+                    <td class="body-strong">
+                        @if (group.Key is { } key)
+                        {
+                            <span title="Alle gefilterten Umsätze des Monats">@Format.Amount(MonthTotals.GetValueOrDefault(key), State.Currency)</span>
+                        }
+                    </td>
+                </tr>
+            }
+            @foreach (var entry in group)
+            {
+                <tr class="is-tall entry" aria-selected="@(entry.Id == SelectedId ? "true" : null)">
+                    <td class="entries__date">@Format.Day(entry.Date)</td>
+                    <th scope="row" class="entries__partner">
+                        <a class="entry__open body-strong ellipsis" href="@Href(entry)">@entry.Partner</a>
+                        <span class="sf-namecell__meta caption ellipsis">
+                            @entry.Transaction.Description?.Replace('\n', ' ')
+                            <span class="entries__accountnote">@(ShowAccount ? "· " + (entry.Account.Name ?? entry.Account.BankName) : null)</span>
+                        </span>
+                    </th>
+                    @if (ShowAccount)
+                    {
+                        <td class="entries__account"><span class="ellipsis">@(entry.Account.Name ?? entry.Account.BankName)</span></td>
+                    }
+                    <td>
+                        <AmountText Minor="entry.AmountMinor" Currency="@entry.Currency" Highlight="@(entry.Kind == EntryKind.Income)" />
+                        @if (!entry.IsBooked)
+                        {
+                            <span class="sf-cell__sub caption">vorgemerkt</span>
+                        }
+                        else if (entry.IsTransfer)
+                        {
+                            <span class="sf-cell__sub caption">Umbuchung</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    }
+</table>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Entry> Entries { get; set; } = [];
+    [Parameter, EditorRequired] public Func<Entry, string> Href { get; set; } = _ => "";
+    [Parameter] public bool ShowAccount { get; set; } = true;
+    [Parameter] public long? SelectedId { get; set; }
+
+    /// <summary>Summe je Monat über alle Treffer, auch die noch nicht angezeigten. Ohne Angabe wird nicht gruppiert.</summary>
+    [Parameter] public IReadOnlyDictionary<DateOnly, long>? MonthTotals { get; set; }
+
+    private IEnumerable<IGrouping<DateOnly?, Entry>> Groups => Entries.GroupBy(e =>
+        MonthTotals is not null && e.IsBooked && e.Date is { } date ? Statistics.MonthOf(date) : (DateOnly?)null);
+}

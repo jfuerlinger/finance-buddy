@@ -1,0 +1,17 @@
+@inject PageState State
+
+<a class="navitem" href="@State.Link(Href)" aria-current="@(State.Path == Href ? "page" : null)">
+    <Icon Name="@Icon" />
+    <span class="ellipsis">@Text</span>
+    @if (Note is not null)
+    {
+        <span class="navitem__note caption">@Note</span>
+    }
+</a>
+
+@code {
+    [Parameter, EditorRequired] public string Href { get; set; } = "";
+    [Parameter, EditorRequired] public string Icon { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public string? Note { get; set; }
+}

@@ -1,0 +1,35 @@
+@inject PageState State
+
+@if (State.People.Count > 1)
+{
+    <form class="switcher" method="get" action="@Target" data-enhance data-autosubmit>
+        <Avatar Name="@(State.Person ?? "Haushalt")" />
+        <select name="@PageState.PersonKey" class="body-strong" aria-label="Person wählen">
+            <option value="">Ganzer Haushalt</option>
+            @foreach (var person in State.People)
+            {
+                <option value="@person" selected="@(person == State.Person)">@person</option>
+            }
+        </select>
+        <Icon Name="chevron-down" />
+        @foreach (var (key, value) in State.Query.Where(p => !Dropped.Contains(p.Key)))
+        {
+            <input type="hidden" name="@key" value="@value" />
+        }
+        <noscript><button class="sf-btn">Anwenden</button></noscript>
+    </form>
+}
+else
+{
+    <div class="switcher">
+        <Avatar Name="Haushalt" />
+        <span class="body-strong">@(State.People is [var only] ? only : "Haushalt")</span>
+    </div>
+}
+
+@code {
+    // Konto und offener Umsatz gehören womöglich einer anderen Person.
+    private static readonly string[] Dropped = [PageState.PersonKey, "konto", "umsatz", "anzahl"];
+
+    private string Target => State.Path.StartsWith("/konten/") ? "/" : State.Path;
+}

@@ -1,0 +1,134 @@
+using System.Net;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace FinanceBuddy.Banking.Tests;
+
+/// <summary>Die Seiten, wie ein Browser sie bekommt, mit den Daten der Demobank.</summary>
+public sealed class WebPageTests : IDisposable
+{
+    private readonly TempFolder _folder = new();
+    private readonly WebApplicationFactory<Program> _factory;
+    private readonly HttpClient _browser;
+
+    public WebPageTests()
+    {
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
+            .UseSetting("Storage:Folder", _folder.Path)
+            .UseSetting("EnableBanking:UseDemoBank", "true"));
+        _browser = _factory.CreateClient(new() { BaseAddress = new Uri("https://localhost:7443") });
+        _browser.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+    }
+
+    public void Dispose()
+    {
+        _factory.Dispose();
+        _folder.Dispose();
+    }
+
+    private Task<HttpResponseMessage> ConnectAsync(string person) =>
+        _browser.GetAsync($"/connect?person={person}&bank=Demobank&country=AT");
+
+    private async Task<string> ReadAsync(string path) => WebUtility.HtmlDecode(await _browser.GetStringAsync(path));
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/umsaetze")]
+    [InlineData("/auswertung")]
+    [InlineData("/einstellungen/verbindungen")]
+    [InlineData("/einstellungen/darstellung")]
+    public async Task Jede_Seite_erscheint_auch_ohne_Konto(string path) =>
+        Assert.Contains("<h1", await ReadAsync(path));
+
+    [Fact]
+    public async Task Nach_der_Freigabe_geht_es_zu_den_Verbindungen()
+    {
+        var response = await ConnectAsync("Anna");
+
+        Assert.Equal("/einstellungen/verbindungen?verbunden=ja", response.RequestMessage!.RequestUri!.PathAndQuery);
+        Assert.Contains("Demokonto Anna", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Umsaetze_lassen_sich_durchsuchen()
+    {
+        await ConnectAsync("Anna");
+
+        var page = await ReadAsync("/umsaetze?q=cafe");
+
+        Assert.Contains("2 Umsätze", page);
+        Assert.Contains("Demo Café", page);
+        Assert.DoesNotContain("Demo Supermarkt", page);
+    }
+
+    [Fact]
+    public async Task Person_schraenkt_die_Konten_ein()
+    {
+        await ConnectAsync("Anna");
+        await ConnectAsync("Ben");
+
+        var page = await ReadAsync("/?person=Ben");
+
+        Assert.Contains("Demokonto Ben", page);
+        Assert.Contains("Gemeinschaftskonto", page);
+        Assert.DoesNotContain("Demokonto Anna", page);
+    }
+
+    [Fact]
+    public async Task Auswertung_nennt_die_Gegenseiten()
+    {
+        await ConnectAsync("Anna");
+
+        Assert.Contains("Demo Hausverwaltung", await ReadAsync("/auswertung"));
+    }
+
+    [Theory]
+    [InlineData("/umsaetze?von=heute&bis=99&ab=x&max=-1&konto=abc&art=fremd&sort=x&anzahl=-5&umsatz=999&zeitraum=nie&person=Fremd&waehrung=XXX")]
+    [InlineData("/auswertung?monate=-3&konto=abc&art=fremd")]
+    [InlineData("/auswertung?monate=999999999")]
+    public async Task Unsinnige_Angaben_in_der_Adresse_stoeren_nicht(string path)
+    {
+        await ConnectAsync("Anna");
+
+        Assert.Equal(HttpStatusCode.OK, (await _browser.GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Text_der_Suche_wird_nicht_als_HTML_ausgegeben() =>
+        Assert.DoesNotContain("<script>alert", await _browser.GetStringAsync("/umsaetze?q=<script>alert(1)</script>"));
+
+    [Theory]
+    [InlineData("/gibt-es-nicht")]
+    [InlineData("/konten/9")]
+    public async Task Unbekannte_Adresse_ergibt_eine_Seite_mit_404(string path)
+    {
+        var response = await _browser.GetAsync(path);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains("<h1", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Abgelehnte_Freigabe_ergibt_im_Browser_eine_Seite()
+    {
+        var response = await _browser.GetAsync("/callback?error=access_denied&state=x");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("access_denied", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("same-origin", HttpStatusCode.OK)]
+    [InlineData("cross-site", HttpStatusCode.BadRequest)]
+    public async Task Formulare_nimmt_nur_die_eigene_Seite_an(string site, HttpStatusCode expected)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/einstellungen/darstellung")
+        {
+            Content = new FormUrlEncodedContent([new("_handler", "darstellung"), new("Theme", "dark")]),
+        };
+        request.Headers.Add("Sec-Fetch-Site", site);
+
+        Assert.Equal(expected, (await _browser.SendAsync(request)).StatusCode);
+    }
+}

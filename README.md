@@ -2,7 +2,8 @@
 
 Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://finanzfluss.de/copilot): alle Konten, Umsätze und Depots an einem Ort, mit Vermögensverlauf und kategorisierten Ausgaben.
 
-> **Stand: Entwurf, noch kein Anwendungscode.** Dieses Dokument legt Umfang, Technik und Architektur fest.
+> **Stand: in Arbeit.** Fertig sind der Abruf über Enable Banking und die [Oberfläche](#oberfläche) für Konten und Umsätze.
+> Kategorien, Depots und Vermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
 >
 > **[Annahme]** markiert, was noch nicht bestätigt ist. Die offenen Punkte stehen gesammelt unter [Offene Entscheidungen](#offene-entscheidungen).
 
@@ -31,7 +32,7 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 |---|---|---|
 | Sprache und Laufzeit | C# mit .NET 11 | Vorgabe. [Support bis 14.11.2028](https://dotnet.microsoft.com/en-us/platform/support/policy), gleich lang wie bei .NET 10. `decimal` rechnet Kurse und Stückzahlen ohne Rundungsfehler von Gleitkommazahlen. |
 | Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost startet in der Entwicklung alle Teile. Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
-| Oberfläche | Blazor Web App, [interaktiv am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | **[Annahme]** Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. |
+| Oberfläche | Blazor, [statisch am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. Filter stehen in der Adresse. Es gibt keine dauerhafte Verbindung zum Browser, die bei jedem Neustart durch Watchtower abreißen würde. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
 | Datenbank | SQLite | Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
 | Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
@@ -40,6 +41,24 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 **Warum SQLite und nicht PostgreSQL?** Aspire könnte PostgreSQL als Container mitstarten. Das lohnt sich erst, wenn mehrere Prozesse gleichzeitig schreiben. Bis dahin gilt: Nur `FinanceBuddy.Web` öffnet die Datenbankdatei.
 
 SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort nicht in SQL sortieren oder vergleichen](https://learn.microsoft.com/ef/core/providers/sqlite/limitations). Daher gelten die Regeln unter [Datenmodell](#datenmodell).
+
+### Oberfläche
+
+Das Menü folgt dem [Project Buddy](https://github.com/jfuerlinger/project-buddy), Farben, Schrift und Bausteine kommen aus dem Design-System „Software Factory“.
+
+| Seite | Inhalt |
+|---|---|
+| Übersicht | Gesamtsaldo, laufender Monat, Saldoverlauf, Einnahmen und Ausgaben je Monat, größte Ausgaben |
+| Umsätze | Suche, Filter nach Zeitraum, Konto, Art und Betrag, Summen der Treffer, alle Angaben je Umsatz |
+| Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite |
+| Konto | Saldo, Verlauf und letzte Umsätze eines Kontos |
+| Einstellungen | Konten verbinden und abrufen, helle oder dunkle Darstellung |
+
+Ganz oben im Menü lässt sich die Person wählen, `Strg+K` oder `⌘K` öffnet die Suche. Für alle Auswertungen gilt:
+
+- Umbuchungen zwischen Konten des Haushalts und vorgemerkte Umsätze zählen nicht mit. Umbuchungen erkennt Finance Buddy an der IBAN der Gegenseite.
+- Der Saldoverlauf ist aus dem letzten Saldo und den Umsätzen zurückgerechnet. Er beginnt dort, wo für jedes Konto Umsätze vorliegen.
+- Beträge verschiedener Währungen werden nie addiert, sondern getrennt angezeigt.
 
 ### Projektstruktur
 
@@ -92,7 +111,7 @@ Der [Restricted Mode](https://enablebanking.com/docs/api/linked-accounts/) ist f
 1. **Konto verknüpfen:** Im Control Panel eine Production-Anwendung anlegen und jedes Konto über „Activate by linking accounts“ freischalten. Nicht verknüpfte Konten liefert die API nicht.
 2. **Zugriff autorisieren:** Danach startet Finance Buddy selbst die Freigabe bei der Bank.
 
-Die Schritte im Detail beschreibt `docs/enable-banking.md`, das mit dem ersten Kontenabruf dazukommt.
+Die Schritte im Detail beschreibt [docs/enable-banking.md](docs/enable-banking.md).
 
 ```mermaid
 sequenceDiagram
@@ -247,7 +266,7 @@ Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwic
 
 **Zugang und Sicherheit**
 
-- **Tunnel:** `cloudflared` baut die Verbindung von innen auf und leitet an den Reverse Proxy weiter. Die Anwendung veröffentlicht keinen eigenen Port. [WebSockets](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/), die Blazor braucht, werden unterstützt.
+- **Tunnel:** `cloudflared` baut die Verbindung von innen auf und leitet an den Reverse Proxy weiter. Die Anwendung veröffentlicht keinen eigenen Port.
 - **Anmeldung:** Cloudflare Access lässt nur die eingetragenen E-Mail-Adressen der Haushaltsmitglieder zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
 - **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
 - **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.

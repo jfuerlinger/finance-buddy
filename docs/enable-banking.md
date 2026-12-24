@@ -14,15 +14,18 @@ dotnet dev-certs https --trust
 dotnet run --project src/FinanceBuddy.AppHost
 ```
 
-Danach <https://localhost:7443/connect?person=Anna&bank=Demobank&country=AT> öffnen. Die Demobank gibt sofort frei, und der erste Abruf läuft.
-Mit `person=Ben` kommt die zweite Person des erfundenen Haushalts dazu, das Gemeinschaftskonto erscheint trotzdem nur einmal.
+Danach <https://localhost:7443> öffnen und unter „Einstellungen“ ein Konto verbinden: Land Österreich, Demobank, Person Anna.
+Die Demobank gibt sofort frei, und der erste Abruf lädt rund ein Jahr erfundener Umsätze. Mit Ben kommt die zweite Person des
+erfundenen Haushalts dazu, das Gemeinschaftskonto erscheint trotzdem nur einmal.
+
+Die Oberfläche braucht diese Adressen nicht, sie sind für Skripte und das Aspire-Dashboard gedacht:
 
 | Adresse | Zweck |
 | --- | --- |
 | `GET /banks?country=DE` | Banken, die Enable Banking in diesem Land kennt |
 | `GET /people` | Eingerichtete Personen |
 | `GET /connect?person=…&bank=…&country=…` | Freigabe bei der Bank starten, `person` darf bei nur einer Person fehlen |
-| `GET /callback` | Rückleitung der Bank, ruft danach sofort ab |
+| `GET /callback` | Rückleitung der Bank, ruft danach sofort ab und öffnet im Browser „Verbindungen“ |
 | `POST /sync` | Alle Konten abrufen, auch als „Jetzt abrufen“ im Aspire-Dashboard |
 | `GET /accounts` | Konten mit Personen, Saldo und Ablauf der Freigabe, mit `?person=…` gefiltert |
 | `GET /accounts/{id}/transactions` | Gespeicherte Umsätze |
@@ -68,8 +71,8 @@ dotnet run --project src/FinanceBuddy.AppHost
 Jede weitere Person bekommt die nächste Nummer, also `EnableBanking:People:1:Name` und so weiter. Liegt ein Schlüssel woanders,
 hilft `EnableBanking:People:<Nummer>:PrivateKeyPath`.
 
-1. Unter <https://localhost:7443/banks?country=DE> und <https://localhost:7443/banks?country=AT> nachsehen, wo die N26 geführt wird.
-2. <https://localhost:7443/connect?person=NAME&bank=N26&country=DE> mit dem eigenen Namen öffnen, bei Bedarf mit `country=AT`, und in der N26-App bestätigen.
+1. <https://localhost:7443/einstellungen/verbindungen> öffnen und bei „Land der Bank“ nachsehen, ob die N26 unter Deutschland oder Österreich geführt wird.
+2. Bank und Person wählen, „Weiter zur Bank“ drücken und in der N26-App bestätigen.
 3. Nach der Rückleitung läuft der erste Abruf sofort. Schlägt er fehl, gleich „Jetzt abrufen“ wählen.
 
 ### Bisher nur eine Person eingerichtet?
@@ -92,7 +95,7 @@ zuletzt erteilte Freigabe.
 
 | Thema | Enable Banking allgemein | N26 |
 | --- | --- | --- |
-| Dauer der Freigabe | meist 180 Tage, danach `/connect` erneut öffnen | bis zu 180 Tage |
+| Dauer der Freigabe | meist 180 Tage, danach das Konto erneut verbinden | bis zu 180 Tage |
 | Historie | voll oft nur etwa eine Stunde nach der Freigabe, später oft nur 90 Tage | voll nur **15 Minuten** lang, danach 90 Tage |
 | Abrufe ohne anwesenden Benutzer | bei vielen Banken etwa 4 pro Tag | höchstens 4 pro Tag |
 | Nachträgliche Änderungen | je nach Bank | Kartenzahlungen erscheinen zuerst als Autorisierung und werden später ersetzt |
@@ -111,7 +114,7 @@ So geht Finance Buddy damit um:
 Buchungsart, Referenz und Händlerkategorie, soweit die Bank sie liefert. Kartenzahlungen haben kein Gegenkonto.
 
 Umsätze aus einem älteren Stand von Finance Buddy werden beim nächsten Abruf ergänzt, soweit er zurückreicht. Für die volle
-Historie `/connect` erneut öffnen und bei der Bank bestätigen. Vorhandene Umsätze werden dabei ergänzt, nicht verdoppelt.
+Historie das Konto unter „Verbindungen“ erneut verbinden und bei der Bank bestätigen. Vorhandene Umsätze werden dabei ergänzt, nicht verdoppelt.
 
 ## Noch offen
 

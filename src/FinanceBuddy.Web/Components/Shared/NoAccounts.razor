@@ -1,0 +1,7 @@
+@inject PageState State
+
+<div class="notice">
+    <h2 class="title">@(State.Person is { } person ? $"{person} hat noch kein Konto verbunden" : "Noch kein Konto verbunden")</h2>
+    <p>Sobald ein Konto verbunden ist, erscheinen hier Salden und Umsätze.</p>
+    <p class="notice__actions"><a class="sf-btn sf-btn--primary" href="/einstellungen/verbindungen">Konto verbinden</a></p>
+</div>

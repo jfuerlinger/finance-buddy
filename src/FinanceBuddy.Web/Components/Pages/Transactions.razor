@@ -1,0 +1,137 @@
+@page "/umsaetze"
+@inject PageState State
+
+<PageHead Title="Umsätze" Sub="@Format.Count(_matches.Count, "Umsatz", "Umsätze")" />
+@if (State.Household.Accounts.Count == 0)
+{
+    <NoAccounts />
+}
+else
+{
+    <FilterForm ResetHref="@(IsFiltered ? State.Link("/umsaetze") : null)">
+        <InputField Name="q" Label="Suche" Value="@State.Value("q")" Class="field--wide" type="search" placeholder="Gegenseite, Text oder IBAN" />
+        <SelectField Name="zeitraum" Label="Zeitraum" Value="@_period" Options="Periods" />
+        @if (_period == Custom)
+        {
+            <InputField Name="von" Label="Von" Value="@Iso(_filter.From)" type="date" />
+            <InputField Name="bis" Label="Bis" Value="@Iso(_filter.To)" type="date" />
+        }
+        <SelectField Name="konto" Label="Konto" Value="@_filter.AccountId?.ToString()" Options="AccountOptions" />
+        <SelectField Name="art" Label="Art" Value="@State.Value("art")" Options="Kinds" />
+        <InputField Name="ab" Label="Betrag ab" Value="@State.Value("ab")" Class="field--short" inputmode="decimal" placeholder="0" />
+        <InputField Name="max" Label="Betrag bis" Value="@State.Value("max")" Class="field--short" inputmode="decimal" placeholder="∞" />
+        <SelectField Name="sort" Label="Reihenfolge" Value="@State.Value("sort")" Options="@([("", "Neueste zuerst"), (ByAmount, "Größte zuerst")])" />
+        @if (_filter.Partner is { } partner)
+        {
+            <input type="hidden" name="partner" value="@partner" />
+            <a class="sf-btn body chip" href="@State.With(("partner", null), ("umsatz", null))" aria-label="@($"Filter {partner} entfernen")">@partner<Icon Name="close" /></a>
+        }
+    </FilterForm>
+    <div class="workspace @(_selected is not null ? "has-detail" : null)">
+        <section class="workspace__main">
+            <PanelHead Label="Summe">
+                <span class="sums">
+                    <span>Einnahmen <b>@Format.Amount(Sum(EntryKind.Income), State.Currency)</b></span>
+                    <span>Ausgaben <b>@Format.Amount(-Sum(EntryKind.Expense), State.Currency)</b></span>
+                    <span>Überschuss <b>@Format.Amount(Sum(EntryKind.Income) + Sum(EntryKind.Expense), State.Currency)</b></span>
+                </span>
+            </PanelHead>
+            <div class="scroll" tabindex="0" role="region" aria-label="Umsatzliste">
+                @if (_matches.Count == 0)
+                {
+                    <p class="empty">Kein Umsatz passt zu diesen Filtern.</p>
+                }
+                else
+                {
+                    <EntryTable Entries="@([.. _matches.Take(_limit)])" MonthTotals="_monthTotals" SelectedId="_selected?.Id"
+                                Href="@(e => State.With(("umsatz", e.Id.ToString())))" />
+                }
+                @if (_matches.Count > _limit)
+                {
+                    <p class="more">
+                        <a class="sf-btn body" href="@State.With(("anzahl", (_limit + PageSize).ToString()))">Mehr anzeigen</a>
+                        <span class="caption">@_limit von @_matches.Count</span>
+                    </p>
+                }
+            </div>
+        </section>
+        @if (_selected is { } entry)
+        {
+            <EntryDetail Entry="entry" CloseHref="@State.With(("umsatz", null))" />
+        }
+    </div>
+}
+
+@code {
+    private const int PageSize = 100;
+    private const string Custom = "eigen";
+    private const string ByAmount = "betrag";
+
+    private static readonly (string, string)[] Periods =
+        [("", "Letzte 12 Monate"), ("monat", "Dieser Monat"), ("vormonat", "Letzter Monat"), ("3m", "Letzte 3 Monate"),
+         ("jahr", "Dieses Jahr"), ("vorjahr", "Letztes Jahr"), ("alles", "Alle"), (Custom, "Eigener Zeitraum")];
+
+    private static readonly (string, string)[] Kinds =
+        [("", "Alle"), ("einnahmen", "Einnahmen"), ("ausgaben", "Ausgaben"), ("umbuchungen", "Umbuchungen"), ("vorgemerkt", "Vorgemerkt")];
+
+    private string _period = "";
+    private int _limit = PageSize;
+    private EntryFilter _filter = new();
+    private IReadOnlyList<Entry> _matches = [];
+    private IReadOnlyDictionary<DateOnly, long>? _monthTotals;
+    private Entry? _selected;
+
+    private IEnumerable<(string, string)> AccountOptions =>
+        State.Household.Accounts.Select(a => (a.Account.Id.ToString(), a.Account.Name ?? a.Account.BankName)).Prepend(("", "Alle Konten"));
+
+    private bool IsFiltered => State.Query.Any(p => p.Key is not (PageState.PersonKey or PageState.CurrencyKey or "umsatz" or "anzahl") && p.Value != "");
+
+    protected override void OnInitialized()
+    {
+        _period = Periods.FirstOrDefault(p => p.Item1 == State.Value("zeitraum")).Item1 ?? "";
+        var (from, to) = Range(_period);
+        var kind = State.Value("art");
+        _filter = new EntryFilter(
+            State.Value("q"),
+            long.TryParse(State.Value("konto"), out var account) ? account : null,
+            kind switch { "einnahmen" => EntryKind.Income, "ausgaben" => EntryKind.Expense, "umbuchungen" => EntryKind.Transfer, _ => null },
+            kind == "vorgemerkt", from, to, State.Value("partner"),
+            Format.ParseAmount(State.Value("ab"), State.Currency), Format.ParseAmount(State.Value("max"), State.Currency));
+
+        var matches = State.Household.Entries.Where(e => e.Currency == State.Currency && _filter.Matches(e));
+        if (State.Value("sort") == ByAmount)
+        {
+            _matches = [.. matches.OrderByDescending(e => Math.Abs(e.AmountMinor))];
+        }
+        else
+        {
+            _matches = [.. matches];
+            _monthTotals = _matches.Where(e => e is { IsBooked: true, Date: not null })
+                .GroupBy(e => Statistics.MonthOf(e.Date!.Value)).ToDictionary(m => m.Key, m => m.Sum(e => e.AmountMinor));
+        }
+
+        _limit = int.TryParse(State.Value("anzahl"), out var limit) ? Math.Clamp(limit, PageSize, 100_000) : PageSize;
+        _selected = long.TryParse(State.Value("umsatz"), out var id) ? State.Household.Entries.FirstOrDefault(e => e.Id == id) : null;
+    }
+
+    private (DateOnly? From, DateOnly? To) Range(string period)
+    {
+        var month = Statistics.MonthOf(State.Today);
+        return period switch
+        {
+            "monat" => (month, null),
+            "vormonat" => (month.AddMonths(-1), month.AddDays(-1)),
+            "3m" => (month.AddMonths(-2), null),
+            "jahr" => (new DateOnly(month.Year, 1, 1), null),
+            "vorjahr" => (new DateOnly(month.Year - 1, 1, 1), new DateOnly(month.Year - 1, 12, 31)),
+            "alles" => (null, null),
+            Custom => (State.DayValue("von"), State.DayValue("bis")),
+            _ => (month.AddMonths(-11), null),
+        };
+    }
+
+    /// <summary>Wie überall zählen nur gebuchte Umsätze.</summary>
+    private long Sum(EntryKind kind) => _matches.Where(e => e.IsBooked && e.Kind == kind).Sum(e => e.AmountMinor);
+
+    private static string? Iso(DateOnly? day) => day is { } value ? PageState.Iso(value) : null;
+}

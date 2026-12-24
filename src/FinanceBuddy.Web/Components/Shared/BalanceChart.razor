@@ -1,0 +1,63 @@
+@if (Points.Count < 2)
+{
+    <p class="empty">Für einen Verlauf gibt es noch zu wenige Umsätze.</p>
+}
+else
+{
+    <ChartFrame Scale="_scale" Currency="@Currency" Label="@Summary">
+        <svg class="chart__line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d="@_path" vector-effect="non-scaling-stroke" />
+        </svg>
+        @foreach (var (point, index) in _shown.Select((p, i) => (p, i)))
+        {
+            <div class="chart__slot @(index > _shown.Count / 2 ? "chart__slot--late" : null)" style="left: @Format.Css(X(index) - Width / 2)%; width: @Format.Css(Width)%; --y: @Format.Css(_scale.Top(point.AmountMinor))%">
+                <span class="chart__dot"></span>
+                <span class="chart__tip caption"><strong>@Format.Amount(point.AmountMinor, Currency)</strong>@Format.Day(point.Day)</span>
+            </div>
+        }
+        @foreach (var (month, index) in Months)
+        {
+            <span class="chart__x caption" style="left: @Format.Css(X(index))%">@Format.ShortMonth(month)@(month.Month == 1 ? $" {month:yy}" : null)</span>
+        }
+    </ChartFrame>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<BalancePoint> Points { get; set; } = [];
+    [Parameter, EditorRequired] public string Currency { get; set; } = "";
+
+    private IReadOnlyList<BalancePoint> _shown = [];
+    private Scale _scale = Scale.Around(0, 1);
+    private string _path = "";
+
+    private double Width => 100.0 / (_shown.Count - 1);
+
+    private string Summary =>
+        $"Saldo von {Format.Amount(_shown[0].AmountMinor, Currency)} am {Format.Day(_shown[0].Day)} bis {Format.Amount(_shown[^1].AmountMinor, Currency)} am {Format.Day(_shown[^1].Day)}. Werte je Monat stehen in der Auswertung.";
+
+    /// <summary>Höchstens rund zwölf Beschriftungen, damit sie sich nicht überdecken.</summary>
+    private IEnumerable<(DateOnly Month, int Index)> Months
+    {
+        get
+        {
+            var starts = _shown.Select((p, i) => (Month: Statistics.MonthOf(p.Day), Index: i)).DistinctBy(p => p.Month).Skip(1).ToList();
+            return starts.Where((_, i) => i % (starts.Count / 13 + 1) == 0);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Points.Count < 2)
+            return;
+
+        // Ab gut einem Jahr genügt ein Punkt je Woche, gezählt vom neuesten Tag.
+        var step = Points.Count > 400 ? 7 : 1;
+        _shown = [.. Points.Where((_, i) => (Points.Count - 1 - i) % step == 0)];
+        _scale = Scale.Around(_shown.Min(p => p.AmountMinor), _shown.Max(p => p.AmountMinor));
+        // Ein Saldo gilt bis zur nächsten Buchung, deshalb Stufen statt schräger Linien.
+        _path = $"M0 {Format.Css(_scale.Top(_shown[0].AmountMinor))}"
+            + string.Concat(_shown.Skip(1).Select((p, i) => $"H{Format.Css(X(i + 1))}V{Format.Css(_scale.Top(p.AmountMinor))}"));
+    }
+
+    private double X(int index) => 100.0 * index / (_shown.Count - 1);
+}

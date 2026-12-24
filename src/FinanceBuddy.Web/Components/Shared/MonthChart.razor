@@ -1,0 +1,37 @@
+@inject PageState State
+
+@if (Months.All(m => m is { IncomeMinor: 0, ExpenseMinor: 0 }))
+{
+    <p class="empty">In diesem Zeitraum gibt es keine Einnahmen oder Ausgaben.</p>
+}
+else
+{
+    <ChartFrame Scale="Scale" Currency="@Currency" Label="Einnahmen und Ausgaben je Monat. Alle Werte stehen in der Auswertung als Tabelle.">
+        <div class="bars">
+            @foreach (var (month, index) in Months.Select((m, i) => (m, i)))
+            {
+                <a class="bars__month @(index >= Months.Count / 2 ? "chart__slot--late" : null)" href="@State.MonthLink(month.Month, Parameters)" aria-label="@($"{Format.Month(month.Month)}: Einnahmen {Format.Amount(month.IncomeMinor, Currency)}, Ausgaben {Format.Amount(-month.ExpenseMinor, Currency)}. Umsätze öffnen")">
+                    <span class="bars__in" style="top: @Format.Css(Scale.Top(month.IncomeMinor))%; bottom: @Format.Css(100 - Scale.Top(0))%"></span>
+                    <span class="bars__out" style="top: @Format.Css(Scale.Top(0))%; bottom: @Format.Css(100 - Scale.Top(month.ExpenseMinor))%"></span>
+                    <span class="chart__tip caption">
+                        <strong>@Format.Month(month.Month)</strong>
+                        <span>Einnahmen <b>@Format.Amount(month.IncomeMinor, Currency)</b></span>
+                        <span>Ausgaben <b>@Format.Amount(-month.ExpenseMinor, Currency)</b></span>
+                        <span>Überschuss <b>@Format.Amount(month.NetMinor, Currency)</b></span>
+                    </span>
+                    <span class="chart__x caption">@(index % (Months.Count / 13 + 1) == 0 ? Format.ShortMonth(month.Month) : null)</span>
+                </a>
+            }
+        </div>
+    </ChartFrame>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MonthTotal> Months { get; set; } = [];
+    [Parameter, EditorRequired] public string Currency { get; set; } = "";
+    [Parameter] public long? AccountId { get; set; }
+
+    private Scale Scale => Scale.Around(Months.Min(m => m.ExpenseMinor), Months.Max(m => m.IncomeMinor));
+
+    private (string, string?)[] Parameters => [("konto", AccountId?.ToString())];
+}

@@ -1,0 +1,68 @@
+@page "/konten/{Id:long}"
+@inject PageState State
+@inject NavigationManager Navigation
+
+@if (_account is not null)
+{
+    <PageHead Title="@(_account.Account.Name ?? _account.Account.BankName)" Sub="@($"{_account.Account.BankName} · {string.Join(", ", _account.Account.Owners)}")">
+        <a class="sf-btn body" href="@State.Link("/umsaetze", ("konto", Id.ToString()))">Alle Umsätze</a>
+        <a class="sf-btn body" href="@State.Link("/auswertung", ("konto", Id.ToString()))">Auswertung</a>
+    </PageHead>
+    <div class="scroll">
+        <div class="kpis">
+            <Kpi Label="Saldo" Value="@(_account.Balance is { } balance ? Format.Amount(balance.AmountMinor, balance.Currency) : "–")"
+                 Note="@(_account.Balance is { } known ? $"Stand {Format.Time(known.FetchedAt)}" : "Noch nicht abgerufen")" />
+            <Kpi Label="Einnahmen" Value="@Format.Amount(_income, Currency)" Note="In 12 Monaten" />
+            <Kpi Label="Ausgaben" Value="@Format.Amount(-_expense, Currency)" Note="In 12 Monaten" />
+            <Kpi Label="Umbuchungen" Value="@Format.Amount(_transfers, Currency)" Note="In 12 Monaten, Eingänge minus Ausgänge" />
+        </div>
+        @if (_account.Account.Iban is { } iban)
+        {
+            <p class="iban"><span class="sf-label label">IBAN</span> <span class="code">@Format.Iban(iban)</span></p>
+        }
+        <section>
+            <PanelHead Label="Saldo" Hint="@(_history.Count > 0 ? $"Seit {Format.Day(_history[0].Day)}, aus den Umsätzen zurückgerechnet" : null)" />
+            <BalanceChart Points="_history" Currency="@Currency" />
+        </section>
+        <section>
+            <PanelHead Label="Letzte Umsätze" />
+            @if (_latest.Count == 0)
+            {
+                <p class="empty">Zu diesem Konto gibt es noch keine Umsätze.</p>
+            }
+            else
+            {
+                <EntryTable Entries="_latest" ShowAccount="false"
+                            Href="@(e => State.Link("/umsaetze", ("konto", Id.ToString()), ("umsatz", e.Id.ToString())))" />
+            }
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public long Id { get; set; }
+
+    private AccountBalance? _account;
+    private long _income, _expense, _transfers;
+    private IReadOnlyList<BalancePoint> _history = [];
+    private IReadOnlyList<Entry> _latest = [];
+
+    private string Currency => _account!.Account.Currency;
+
+    protected override void OnInitialized()
+    {
+        _account = State.Household.Accounts.FirstOrDefault(a => a.Account.Id == Id);
+        if (_account is null)
+        {
+            Navigation.NotFound();
+            return;
+        }
+
+        var from = Statistics.LastMonths(State.Today, 12)[0];
+        var entries = State.Household.Entries.Where(e => e.Account.Id == Id).ToList();
+        var year = entries.Where(e => e.IsBooked && e.Currency == Currency && e.Date >= from).ToLookup(e => e.Kind, e => e.AmountMinor);
+        (_income, _expense, _transfers) = (year[EntryKind.Income].Sum(), year[EntryKind.Expense].Sum(), year[EntryKind.Transfer].Sum());
+        _history = Statistics.BalanceHistory([_account], entries, Currency, from, State.Today);
+        _latest = [.. entries.Take(30)];
+    }
+}
