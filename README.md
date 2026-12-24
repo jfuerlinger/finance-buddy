@@ -15,7 +15,7 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 |---|---|
 | **1. Konten** | Banken über Enable Banking verbinden, Salden und Umsätze täglich abrufen, Kontenliste und Umsatzliste mit Suche |
 | **2. Ausgaben** | Kategorien, Regeln zur automatischen Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
-| **3. Depots** | Positionen und Buchungen übernehmen, Kurse laden, Wert und Gewinn je Position |
+| **3. Depots** | Positionen und Buchungen übernehmen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
 | **4. Vermögen** | Gesamtvermögen über die Zeit, Aufteilung nach Anlageklasse, manuelle Werte wie Bargeld oder Kredite |
 | **Später** | Zeitgewichtete Rendite, Dividendenübersicht, Budgets, Vergleich mit Indizes |
 
@@ -120,11 +120,11 @@ Vorgaben aus der [FAQ](https://enablebanking.com/docs/faq) und der [API-Referenz
 | Vorgemerkte Umsätze haben meist keine stabile Kennung. | Vorgemerkte Umsätze bei jedem Abruf vollständig ersetzen. |
 | Das JWT zur Anmeldung gilt höchstens 24 Stunden. | Kurzlebig bei Bedarf erzeugen und nicht speichern. |
 
-Alle österreichischen Banken arbeiten laut [Länderseite](https://enablebanking.com/docs/markets/at/) mit einer Weiterleitung zur Bank. Welche Kontoarten eine Bank tatsächlich liefert, zeigt erst der Test mit dem echten Konto.
+Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen Ländern. Jede Bank hat eine eigene Freigabe mit eigenem Ablaufdatum. Alle österreichischen Banken arbeiten laut [Länderseite](https://enablebanking.com/docs/markets/at/) mit einer Weiterleitung zur Bank. Welche Kontoarten eine Bank tatsächlich liefert, zeigt erst der Test mit dem echten Konto.
 
 ### Depots
 
-Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanking.com/docs/api/reference/) (`CACC`, `CARD`, `CASH`, `LOAN`, `SVGS`, `OTHR`). Depots brauchen daher einen eigenen Weg.
+Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanking.com/docs/api/reference/) (`CACC`, `CARD`, `CASH`, `LOAN`, `SVGS`, `OTHR`). Depots und Kryptowerte brauchen daher einen eigenen Weg. Das Verrechnungskonto eines Depots kann trotzdem als Bankkonto abrufbar sein, das ist je Anbieter zu prüfen.
 
 **[Annahme]** Die erste Version übernimmt Depotbuchungen aus Dateien, die der Depotanbieter exportiert. Aus den Buchungen ergeben sich die Positionen. Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen ist. Bietet ein Depotanbieter eine offizielle Schnittstelle, kommt sie als weitere Quelle hinzu.
 
@@ -156,7 +156,7 @@ erDiagram
 | `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
 | `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
 | `portfolios` | Depot | Name, Anbieter, Währung |
-| `securities` | Wertpapier | ISIN, Name, Anlageklasse, Währung |
+| `securities` | Wertpapier oder Kryptowert | Kennung (ISIN, bei Kryptowerten das Symbol), Name, Anlageklasse, Währung |
 | `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
 | `prices` | Tageskurs | Wertpapier, Datum, Kurs, Währung, Quelle |
 | `net_worth_items` | Tageswert eines Kontos oder Depots | Datum, Konto oder Depot, Wert in EUR |
@@ -206,8 +206,7 @@ So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen We
 
 | Frage | Annahme bis dahin | Auswirkung |
 |---|---|---|
-| Welche Banken und Kontoarten? | Österreichische Privatkonten | Umfang des ersten Abrufs |
-| Welche Depotanbieter? | Import aus Dateien | Importformate, Kursquelle |
+| Wie kommen die Daten je Depotanbieter herein? | Import aus Dateien | Importformate, Kursquelle |
 | Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, gleiche Sicht für alle | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
 
 ## Lizenz
