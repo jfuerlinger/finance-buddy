@@ -130,16 +130,19 @@ Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen L
 
 Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanking.com/docs/api/reference/) (`CACC`, `CARD`, `CASH`, `LOAN`, `SVGS`, `OTHR`). Depots und Kryptowerte brauchen daher einen eigenen Weg. Das Verrechnungskonto eines Depots kann trotzdem als Bankkonto abrufbar sein, das ist je Anbieter zu prüfen.
 
-Der Abruf läuft automatisch, ohne Dateien von Hand zu importieren. Je Anbieter gilt diese Reihenfolge:
+Der Abruf läuft so weit wie möglich automatisch. Je Anbieter gilt diese Reihenfolge:
 
 1. **Offizielle Schnittstelle** mit einem Schlüssel, der nur lesen darf.
 2. **Web-Scraping** nur, wenn es keine Schnittstelle gibt. Ein eigener Container `FinanceBuddy.Scraper` meldet sich mit einem ferngesteuerten Browser an und liest Bestände und Buchungen aus.
 
 Für das Scraping gilt:
 
-- **Zweiter Faktor:** Verlangt ein Anbieter eine Freigabe in seiner App, ist sie von Hand nötig. Finance Buddy hält die Anmeldung so lange wie möglich und meldet, wenn eine neue Freigabe fehlt.
+- **Zweiter Faktor:** Verlangt ein Anbieter eine Freigabe in seiner App, ist sie von Hand nötig. Manche verlangen das bei jeder Anmeldung. Der Abruf hat dafür den Zustand „wartet auf Freigabe“ und schickt eine Benachrichtigung.
+- **Fehlgeschlagene Anmeldung:** Es gibt keinen automatischen zweiten Versuch, damit der Zugang nicht gesperrt wird.
+- **Auslöser:** Der Abruf läuft nach Zeitplan. **[Annahme]** Wo jede Anmeldung eine Freigabe braucht, startet ihn erst eine neue Buchung am Verrechnungskonto. Das ist noch nicht getestet.
+- **Fremde Programme:** Der Container kann fertige Werkzeuge ausführen, etwa zum Laden und Auslesen von PDF-Belegen. Version und Prüfsumme sind festgelegt, weil diese Programme Zugangsdaten sehen können.
 - **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf der VM, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
-- **Nutzungsbedingungen:** Manche Anbieter verbieten automatisierte Zugriffe. Das kann bis zur Sperre des Zugangs führen und ist vor dem Bau je Anbieter zu prüfen und zu entscheiden.
+- **Nutzungsbedingungen:** Manche Anbieter verbieten automatisierte Zugriffe. Das kann bis zur Sperre des Zugangs führen und ist vor dem Bau je Anbieter zu prüfen und zu entscheiden. Bis dahin liest Finance Buddy für solche Anbieter nur eine exportierte CSV-Datei ein, die in einem überwachten Ordner liegt.
 - **Ausfälle:** Ändert sich eine Webseite, bricht der Abruf ab, statt falsche Werte zu speichern. Die letzten gültigen Bestände bleiben sichtbar, mit Datum.
 - **Trennung:** Der Scraper öffnet die Datenbank nicht. Er liefert seine Ergebnisse nur an `FinanceBuddy.Web`.
 
@@ -150,7 +153,7 @@ Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen i
 ```mermaid
 erDiagram
     CONNECTION ||--o{ ACCOUNT : liefert
-    CONNECTION ||--o{ FETCH_ATTEMPT : protokolliert
+    CONNECTION |o--o{ FETCH_ATTEMPT : protokolliert
     ACCOUNT ||--o{ BALANCE : hat
     ACCOUNT ||--o{ TRANSACTION : enthält
     CATEGORY |o--o{ TRANSACTION : ordnet
@@ -160,6 +163,7 @@ erDiagram
     SECURITY |o--o{ PORTFOLIO_ENTRY : betrifft
     SECURITY ||--o{ PRICE : hat
     PORTFOLIO ||--o{ HOLDING : meldet
+    PORTFOLIO |o--o{ FETCH_ATTEMPT : protokolliert
     SECURITY ||--o{ HOLDING : betrifft
     ACCOUNT |o--o{ NET_WORTH_ITEM : bewertet
     PORTFOLIO |o--o{ NET_WORTH_ITEM : bewertet
@@ -171,7 +175,7 @@ erDiagram
 | `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
 | `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
 | `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie |
-| `fetch_attempts` | Protokoll der Abrufe, schützt vor dem Tageslimit der Bank | Freigabe, Zeitpunkt, Auslöser, Ergebnis |
+| `fetch_attempts` | Protokoll der Abrufe bei Banken und Depotanbietern, schützt vor Tageslimits und wiederholten Fehlanmeldungen | Bankfreigabe oder Depot, Zeitpunkt, Auslöser, Ergebnis (auch „wartet auf Freigabe“) |
 | `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
 | `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
 | `portfolios` | Depot | Name, Anbieter, Währung |
