@@ -21,7 +21,7 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 
 **Nicht vorgesehen:** Überweisungen oder Wertpapieraufträge (die Anwendung liest nur), Nutzung durch Dritte, Steuerberechnung, native Apps für iOS und Android.
 
-**[Annahme]** Die Anwendung ist für einen Haushalt. Alle zugelassenen Personen sehen dasselbe, getrennte Benutzer mit eigenen Rechten gibt es nicht.
+**Ein Haushalt, eine Übersicht:** Finance Buddy verwaltet die Konten und Depots aller Personen im Haushalt gemeinsam. Alle zugelassenen Personen sehen dasselbe, getrennte Rechte gibt es nicht. Jedes Konto und Depot ist einer oder mehreren Personen zugeordnet, damit sich die Übersicht nach Person filtern lässt.
 
 ## Technik
 
@@ -33,7 +33,7 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 | Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost beschreibt alle Teile für Entwicklung und Betrieb und erzeugt daraus [Docker Compose](https://aspire.dev/deployment/docker-compose/). Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
 | Oberfläche | Blazor Web App, [interaktiv am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | **[Annahme]** Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
-| Datenbank | SQLite | **[Annahme]** Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
+| Datenbank | SQLite | Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
 | Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
 | Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien | Tests laufen ohne Bankzugang. |
 
@@ -127,6 +127,16 @@ Vorgaben aus der [FAQ](https://enablebanking.com/docs/faq) und der [API-Referenz
 | Vorgemerkte Umsätze haben meist keine stabile Kennung. | Vorgemerkte Umsätze bei jedem Abruf vollständig ersetzen. |
 | Das JWT zur Anmeldung gilt höchstens 24 Stunden. | Kurzlebig bei Bedarf erzeugen und nicht speichern. |
 
+#### Konten mehrerer Personen
+
+Enable Banking beschreibt den Restricted Mode für [eigene Konten](https://enablebanking.com/docs/api/linked-accounts/). Laut einer [Auswertung der Nutzungsbedingungen](https://opennetworth.ai/blog/enable-banking-personal-use/) sind Konten ausgeschlossen, die nicht der Person gehören, die sie verknüpft hat. **[Annahme]** Daraus folgt:
+
+- **Jede Person hat eine eigene Anwendung** bei Enable Banking, mit eigenem Zugang, eigener Application ID und eigenem Schlüssel. Sie verknüpft nur ihre eigenen Konten und gibt sie selbst bei ihrer Bank frei.
+- **Finance Buddy verwaltet mehrere Anwendungen** und wählt je Freigabe die passende. Beim Verbinden einer Bank wird deshalb zuerst die Person gewählt.
+- **Gemeinschaftskonten zählen nur einmal.** Der `identification_hash` ist laut [API-Referenz](https://enablebanking.com/docs/api/reference/) auch bei verschiedenen Personen gleich. Es genügt, wenn eine Person das Konto verbindet. Verbinden es beide, bleibt es ein Konto mit zwei Personen. Abgerufen wird nur über eine Freigabe.
+
+Ob die Bedingungen Gemeinschaftskonten und den geplanten täglichen Abruf abdecken, ist im [Original](https://enablebanking.com/terms) noch zu prüfen.
+
 Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen Ländern. Jede Bank hat eine eigene Freigabe mit eigenem Ablaufdatum. Alle österreichischen Banken arbeiten laut [Länderseite](https://enablebanking.com/docs/markets/at/) mit einer Weiterleitung zur Bank. Welche Kontoarten eine Bank tatsächlich liefert, zeigt erst der Test mit dem echten Konto.
 
 ### Depots
@@ -158,6 +168,9 @@ Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen i
 
 ```mermaid
 erDiagram
+    PERSON ||--o{ CONNECTION : erteilt
+    PERSON }|--o{ ACCOUNT : besitzt
+    PERSON }|--o{ PORTFOLIO : besitzt
     CONNECTION ||--o{ ACCOUNT : liefert
     CONNECTION |o--o{ FETCH_ATTEMPT : protokolliert
     ACCOUNT ||--o{ BALANCE : hat
@@ -177,7 +190,9 @@ erDiagram
 
 | Tabelle | Zweck | Wichtige Felder |
 |---|---|---|
-| `connections` | Freigabe bei einer Bank | Bank, Session-ID, gültig bis, Status, letzter Abruf |
+| `people` | Person im Haushalt | Name, Kennung der eigenen Enable-Banking-Anwendung (nicht der Schlüssel) |
+| `account_owners`, `portfolio_owners` | Zuordnung zu einer oder mehreren Personen | Konto oder Depot, Person |
+| `connections` | Freigabe bei einer Bank | Person, Bank, Session-ID, gültig bis, Status, letzter Abruf |
 | `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
 | `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
 | `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie, `removed_at` |
@@ -198,7 +213,7 @@ erDiagram
 - **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
 - **Ersetzte Umsätze:** Manche Banken ersetzen eine Kartenautorisierung später durch die endgültige Buchung. Der alte Umsatz bekommt dann `removed_at` und zählt nicht mehr mit, bleibt aber nachvollziehbar.
 - **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
-- **Umbuchungen** zwischen eigenen Konten zählen weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
+- **Umbuchungen** zwischen Konten des Haushalts zählen, auch von einer Person zur anderen, weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
 - **Positionen** ergeben sich aus den Depotbuchungen. `holdings` dient zur Kontrolle und springt ein, wenn ein Anbieter keine vollständigen Buchungen liefert.
 - **Vermögensverlauf:** `net_worth_items` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.
 - **Fremdwährungen** werden zum Tageskurs in EUR umgerechnet. **[Annahme]** Die Leitwährung ist EUR.
@@ -212,18 +227,18 @@ Finance Buddy läuft als Docker Compose auf einem eigenen Proxmox-Host. Zugriff 
 1. Lokal startet `aspire run` die Anwendung samt Dashboard.
 2. `aspire publish` erzeugt `docker-compose.yaml` und eine leere `.env`. Beides enthält keine Geheimnisse.
 3. **[Annahme]** GitHub Actions baut das Image und legt es mit `aspire do push` in der GitHub Container Registry ab.
-4. Auf der VM stehen die ausgefüllte `.env` und die Schlüsseldatei. Dort holt Docker Compose das neue Image und startet neu.
+4. Auf der VM stehen die ausgefüllte `.env` und die Schlüsseldateien. Dort holt Docker Compose das neue Image und startet neu.
 
 So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen Weg nicht nötig, es würde Geheimnisse [im Klartext unter `~/.aspire/deployments`](https://aspire.dev/deployment/deployment-state-caching/) ablegen.
 
 **Zugang und Sicherheit**
 
 - **Tunnel:** `cloudflared` läuft als Container im selben Compose-Netz und baut die Verbindung von innen auf. Die Anwendung veröffentlicht keinen eigenen Port. [WebSockets](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/), die Blazor braucht, werden unterstützt.
-- **Anmeldung:** Cloudflare Access lässt nur eingetragene E-Mail-Adressen zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
+- **Anmeldung:** Cloudflare Access lässt nur die eingetragenen E-Mail-Adressen der Haushaltsmitglieder zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
 - **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
 - **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.
 - **Aspire-Dashboard:** nur im internen Netz, nie über den Tunnel, da es Logs und Traces zeigt.
-- **Geheimnisse:** Der private RSA-Schlüssel liegt als Datei auf der VM und wird nur lesend eingebunden. Er, die Zugangsdaten der Depotanbieter und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
+- **Geheimnisse:** Die privaten RSA-Schlüssel, einer je Person, liegen als Dateien auf der VM und werden nur lesend eingebunden. Sie, die Zugangsdaten der Depotanbieter und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
 - **Logs und Traces:** Keine IBANs, Beträge, Umsatztexte oder Tokens.
 
 **Daten**
@@ -239,7 +254,7 @@ So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen We
 |---|---|---|
 | Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping, sonst CSV-Datei | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
 | Woher kommen die Kurse? | Ein Anbieter mit Tageskursen | Kosten, Abdeckung |
-| Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, gleiche Sicht für alle | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
+| Decken die Nutzungsbedingungen von Enable Banking Gemeinschaftskonten und täglichen Abruf ab? | Ja, mit einer eigenen Anwendung je Person | Verknüpfung, Abrufplan |
 
 ## Lizenz
 
