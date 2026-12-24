@@ -1,0 +1,246 @@
+# Finance Buddy
+
+Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://finanzfluss.de/copilot): alle Konten, Umsätze und Depots an einem Ort, mit Vermögensverlauf und kategorisierten Ausgaben.
+
+> **Stand: Entwurf, noch kein Anwendungscode.** Dieses Dokument legt Umfang, Technik und Architektur fest.
+>
+> **[Annahme]** markiert, was noch nicht bestätigt ist. Die offenen Punkte stehen gesammelt unter [Offene Entscheidungen](#offene-entscheidungen).
+
+> [!WARNING]
+> Dieses Repository ist öffentlich. Private Schlüssel, Tokens, Kontodaten, Depot-Exporte und Datenbankdateien gehören niemals hinein, auch nicht als Testdaten.
+
+## Umfang
+
+| Stufe | Inhalt |
+|---|---|
+| **1. Konten** | Banken über Enable Banking verbinden, Salden und Umsätze täglich abrufen, Kontenliste und Umsatzliste mit Suche |
+| **2. Ausgaben** | Kategorien, Regeln zur automatischen Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
+| **3. Depots** | Bestände und Buchungen automatisch abrufen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
+| **4. Vermögen** | Gesamtvermögen über die Zeit, Aufteilung nach Anlageklasse, manuelle Werte wie Bargeld oder Kredite |
+| **Später** | Zeitgewichtete Rendite, Dividendenübersicht, Budgets, Vergleich mit Indizes |
+
+**Nicht vorgesehen:** Überweisungen oder Wertpapieraufträge (die Anwendung liest nur), Nutzung durch Dritte, Steuerberechnung, native Apps für iOS und Android.
+
+**[Annahme]** Die Anwendung ist für einen Haushalt. Alle zugelassenen Personen sehen dasselbe, getrennte Benutzer mit eigenen Rechten gibt es nicht.
+
+## Technik
+
+Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) und der Betrieb auf einem eigenen Proxmox-Host hinter Cloudflare. Der Rest der Tabelle ist die Empfehlung dazu.
+
+| Bereich | Auswahl | Begründung |
+|---|---|---|
+| Sprache und Laufzeit | C# mit .NET 11 | Vorgabe. [Support bis 14.11.2028](https://dotnet.microsoft.com/en-us/platform/support/policy), gleich lang wie bei .NET 10. `decimal` rechnet Kurse und Stückzahlen ohne Rundungsfehler von Gleitkommazahlen. |
+| Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost beschreibt alle Teile für Entwicklung und Betrieb und erzeugt daraus [Docker Compose](https://aspire.dev/deployment/docker-compose/). Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
+| Oberfläche | Blazor Web App, [interaktiv am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | **[Annahme]** Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. |
+| Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
+| Datenbank | SQLite | **[Annahme]** Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
+| Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
+| Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien | Tests laufen ohne Bankzugang. |
+
+**Warum SQLite und nicht PostgreSQL?** Aspire könnte PostgreSQL als Container mitstarten. Das lohnt sich erst, wenn mehrere Prozesse gleichzeitig schreiben. Bis dahin gilt: Nur `FinanceBuddy.Web` öffnet die Datenbankdatei.
+
+SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort nicht in SQL sortieren oder vergleichen](https://learn.microsoft.com/ef/core/providers/sqlite/limitations). Daher gelten die Regeln unter [Datenmodell](#datenmodell).
+
+### Projektstruktur
+
+| Projekt | Aufgabe |
+|---|---|
+| `src/FinanceBuddy.AppHost` | Aspire: startet lokal alles und beschreibt den Betrieb |
+| `src/FinanceBuddy.Web` | ASP.NET-Core-Anwendung: Oberfläche, Rückleitung der Bank, täglicher Abruf |
+| `src/FinanceBuddy.Scraper` | Browser-Abruf für Depotanbieter ohne Schnittstelle, eigener Container (ab Stufe 3) |
+| `src/FinanceBuddy.Banking` | Enable-Banking-Client, Abruflogik, Speicherung |
+| `tests/FinanceBuddy.Banking.Tests` | Tests mit erfundenen Daten |
+
+Aspire 17 verlangt für den AppHost mindestens .NET 10, das Paket [`Aspire.Hosting.AppHost`](https://www.nuget.org/packages/Aspire.Hosting.AppHost) unterstützt auch .NET 11. `Aspire.AppHost.Sdk` und `AddProject` sind [veraltet](https://devblogs.microsoft.com/aspire/whats-new-aspire-17/), neue Projekte verwenden `Microsoft.NET.Sdk` und `AddDotnetProject`.
+
+## Architektur
+
+Eine Hauptanwendung mit klar getrennten Modulen, dazu ein eigener Container für das Scraping. Jede Datenquelle steckt hinter einer Schnittstelle, damit ein Depotanbieter oder eine Kursquelle austauschbar bleibt.
+
+```mermaid
+flowchart LR
+    Browser["Browser"] --> CF["Cloudflare Access"]
+    CF --> Tunnel["cloudflared"]
+    subgraph VM["Eigener Proxmox-Host (Docker Compose, erzeugt von Aspire)"]
+        Tunnel --> UI["Oberfläche (Blazor)"]
+        subgraph App["FinanceBuddy.Web"]
+            UI --> Core["Auswertung: Kategorien, Vermögen, Rendite"]
+            Job["Täglicher Abruf"] --> Bank["Kontenquelle"]
+            Job --> Price["Kursquelle"]
+            Job --> Depot["Depotquellen"]
+        end
+        Core --> DB[("SQLite")]
+        Bank --> DB
+        Price --> DB
+        Depot --> DB
+        Folder["Überwachter Ordner (CSV)"] --> Depot
+        Depot --> Scraper["FinanceBuddy.Scraper (Browser)"]
+        App -. "Logs, Traces" .-> Dash["Aspire-Dashboard"]
+    end
+    Bank --> EB["Enable Banking API"]
+    EB --> Banks["Banken"]
+    Price --> Quotes["Anbieter für Kursdaten"]
+    Depot --> Api["Schnittstellen der Depotanbieter"]
+    Scraper --> Sites["Webseiten der Depotanbieter"]
+```
+
+### Konten über Enable Banking
+
+Der [Restricted Mode](https://enablebanking.com/docs/api/linked-accounts/) ist für die individuelle, nicht kommerzielle Nutzung mit eigenen Konten gedacht. Es braucht zwei getrennte Schritte:
+
+1. **Konto verknüpfen:** Im Control Panel eine Production-Anwendung anlegen und jedes Konto über „Activate by linking accounts“ freischalten. Nicht verknüpfte Konten liefert die API nicht.
+2. **Zugriff autorisieren:** Danach startet Finance Buddy selbst die Freigabe bei der Bank.
+
+Die Schritte im Detail beschreibt `docs/enable-banking.md`, das mit dem ersten Kontenabruf dazukommt.
+
+```mermaid
+sequenceDiagram
+    actor Nutzer
+    participant FB as Finance Buddy
+    participant EB as Enable Banking
+    participant Bank
+    Nutzer->>FB: Bank verbinden
+    FB->>EB: POST /auth
+    EB-->>FB: Link zur Freigabe
+    FB-->>Nutzer: Weiterleitung
+    Nutzer->>Bank: Zugriff freigeben
+    Bank-->>EB: Bestätigung
+    EB-->>Nutzer: Weiterleitung zurück mit code
+    Nutzer->>FB: Callback mit code
+    FB->>EB: POST /sessions
+    EB-->>FB: Session und Konten
+    FB->>EB: Salden und gesamte Historie
+    loop täglich bis zum Ablauf
+        FB->>EB: Salden und neue Umsätze
+    end
+```
+
+Vorgaben aus der [FAQ](https://enablebanking.com/docs/faq) und der [API-Referenz](https://enablebanking.com/docs/api/reference/), die den Entwurf bestimmen:
+
+| Vorgabe | Folge für Finance Buddy |
+|---|---|
+| Eine Freigabe gilt je nach Bank begrenzt, meist 180 Tage. | Ablaufdatum anzeigen und 14 Tage vorher erinnern. |
+| Viele Banken erlauben rund 4 Hintergrundabrufe pro Tag. | Ein geplanter Abruf pro Tag. Nach `ASPSP_RATE_LIMIT_EXCEEDED` 6 Stunden warten. |
+| Die volle Historie gibt es oft nur etwa eine Stunde nach der Freigabe, später meist nur 90 Tage. | Direkt nach der Freigabe alles laden. |
+| Konto-IDs ändern sich mit jeder neuen Freigabe. | Konten über `identification_hash` wiedererkennen. |
+| `entry_reference` ist nur innerhalb eines Kontos stabil, kann fehlen oder doppelt vorkommen. | Eindeutigkeit nur je Konto prüfen, sonst Ersatzschlüssel verwenden. |
+| Vorgemerkte Umsätze haben meist keine stabile Kennung. | Vorgemerkte Umsätze bei jedem Abruf vollständig ersetzen. |
+| Das JWT zur Anmeldung gilt höchstens 24 Stunden. | Kurzlebig bei Bedarf erzeugen und nicht speichern. |
+
+Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen Ländern. Jede Bank hat eine eigene Freigabe mit eigenem Ablaufdatum. Alle österreichischen Banken arbeiten laut [Länderseite](https://enablebanking.com/docs/markets/at/) mit einer Weiterleitung zur Bank. Welche Kontoarten eine Bank tatsächlich liefert, zeigt erst der Test mit dem echten Konto.
+
+### Depots
+
+Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanking.com/docs/api/reference/) (`CACC`, `CARD`, `CASH`, `LOAN`, `SVGS`, `OTHR`). Depots und Kryptowerte brauchen daher einen eigenen Weg. Das Verrechnungskonto eines Depots kann trotzdem als Bankkonto abrufbar sein, das ist je Anbieter zu prüfen.
+
+Der Abruf läuft so weit wie möglich automatisch. Je Anbieter gilt diese Reihenfolge:
+
+1. **Offizielle Schnittstelle** mit einem Schlüssel, der nur lesen darf.
+2. **Web-Scraping** nur, wenn es keine Schnittstelle gibt und der Anbieter automatisierte Zugriffe nicht verbietet. Ein eigener Container `FinanceBuddy.Scraper` meldet sich mit einem ferngesteuerten Browser an und liest Bestände und Buchungen aus.
+3. **CSV-Datei**, wenn beides ausscheidet. Die Datei wird von Hand beim Anbieter exportiert und in einem überwachten Ordner abgelegt. Finance Buddy liest sie automatisch ein.
+
+Beim Einlesen einer CSV-Datei werden bereits bekannte Buchungen übersprungen, auch wenn sich die Zeiträume zweier Dateien überschneiden. Steht eine korrigierte Buchung zusätzlich zur ursprünglichen in der Datei, etwa bei Dividenden, zählt nur die Korrektur.
+
+Für das Scraping gilt:
+
+- **Zweiter Faktor:** Verlangt ein Anbieter eine Freigabe in seiner App, ist sie von Hand nötig. Manche verlangen das bei jeder Anmeldung. Der Abruf hat dafür den Zustand „wartet auf Freigabe“ und schickt eine Benachrichtigung.
+- **Fehlgeschlagene Anmeldung:** Es gibt keinen automatischen zweiten Versuch, damit der Zugang nicht gesperrt wird.
+- **Auslöser:** Der Abruf läuft nach Zeitplan. **[Annahme]** Wo jede Anmeldung eine Freigabe braucht, startet ihn erst eine neue Buchung am Verrechnungskonto. Das ist noch nicht getestet.
+- **Fremde Programme:** Der Container kann fertige Werkzeuge ausführen, etwa zum Laden und Auslesen von PDF-Belegen. Version und Prüfsumme sind festgelegt, weil diese Programme Zugangsdaten sehen können.
+- **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf der VM, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
+- **Nutzungsbedingungen:** Sie werden vor dem Bau je Anbieter geprüft. Wer automatisierte Zugriffe verbietet, wird nicht gescrapt, sondern über die CSV-Datei angebunden.
+- **Ausfälle:** Ändert sich eine Webseite, bricht der Abruf ab, statt falsche Werte zu speichern. Die letzten gültigen Bestände bleiben sichtbar, mit Datum.
+- **Trennung:** Der Scraper öffnet die Datenbank nicht. Er liefert seine Ergebnisse nur an `FinanceBuddy.Web`.
+
+Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen ist.
+
+## Datenmodell
+
+```mermaid
+erDiagram
+    CONNECTION ||--o{ ACCOUNT : liefert
+    CONNECTION |o--o{ FETCH_ATTEMPT : protokolliert
+    ACCOUNT ||--o{ BALANCE : hat
+    ACCOUNT ||--o{ TRANSACTION : enthält
+    CATEGORY |o--o{ TRANSACTION : ordnet
+    CATEGORY ||--o{ CATEGORY_RULE : hat
+    CATEGORY |o--o{ CATEGORY : gliedert
+    PORTFOLIO ||--o{ PORTFOLIO_ENTRY : enthält
+    SECURITY |o--o{ PORTFOLIO_ENTRY : betrifft
+    SECURITY ||--o{ PRICE : hat
+    PORTFOLIO ||--o{ HOLDING : meldet
+    PORTFOLIO |o--o{ FETCH_ATTEMPT : protokolliert
+    SECURITY ||--o{ HOLDING : betrifft
+    ACCOUNT |o--o{ NET_WORTH_ITEM : bewertet
+    PORTFOLIO |o--o{ NET_WORTH_ITEM : bewertet
+```
+
+| Tabelle | Zweck | Wichtige Felder |
+|---|---|---|
+| `connections` | Freigabe bei einer Bank | Bank, Session-ID, gültig bis, Status, letzter Abruf |
+| `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
+| `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
+| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie, `removed_at` |
+| `fetch_attempts` | Protokoll der Abrufe bei Banken und Depotanbietern, schützt vor Tageslimits und wiederholten Fehlanmeldungen | Bankfreigabe oder Depot, Zeitpunkt, Auslöser, Ergebnis (auch „wartet auf Freigabe“) |
+| `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
+| `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
+| `portfolios` | Depot | Name, Anbieter, Währung |
+| `securities` | Wertpapier oder Kryptowert | Kennung (ISIN, bei Kryptowerten das Symbol), Name, Anlageklasse, Währung |
+| `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
+| `holdings` | Vom Anbieter gemeldeter Bestand an einem Tag | Depot, Wertpapier, Datum, Stückzahl, Wert |
+| `prices` | Tageskurs | Wertpapier, Datum, Kurs, Währung, Quelle |
+| `net_worth_items` | Tageswert eines Kontos oder Depots | Datum, Konto oder Depot, Wert in EUR |
+
+**Regeln**
+
+- **Beträge** stehen als Ganzzahl in der kleinsten Währungseinheit (bei EUR in Cent), dazu immer die Währung. Stückzahlen und Kurse haben mehr Nachkommastellen und werden als Dezimaltext gespeichert.
+- **Zeitpunkte** stehen in UTC, Buchungstage als reines Datum.
+- **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
+- **Ersetzte Umsätze:** Manche Banken ersetzen eine Kartenautorisierung später durch die endgültige Buchung. Der alte Umsatz bekommt dann `removed_at` und zählt nicht mehr mit, bleibt aber nachvollziehbar.
+- **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
+- **Umbuchungen** zwischen eigenen Konten zählen weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
+- **Positionen** ergeben sich aus den Depotbuchungen. `holdings` dient zur Kontrolle und springt ein, wenn ein Anbieter keine vollständigen Buchungen liefert.
+- **Vermögensverlauf:** `net_worth_items` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.
+- **Fremdwährungen** werden zum Tageskurs in EUR umgerechnet. **[Annahme]** Die Leitwährung ist EUR.
+
+## Betrieb
+
+Finance Buddy läuft als Docker Compose auf einem eigenen Proxmox-Host. Zugriff gibt es nur über Cloudflare. **[Annahme]** Docker läuft dort in einer eigenen Linux-VM.
+
+**Ausrollen**
+
+1. Lokal startet `aspire run` die Anwendung samt Dashboard.
+2. `aspire publish` erzeugt `docker-compose.yaml` und eine leere `.env`. Beides enthält keine Geheimnisse.
+3. **[Annahme]** GitHub Actions baut das Image und legt es mit `aspire do push` in der GitHub Container Registry ab.
+4. Auf der VM stehen die ausgefüllte `.env` und die Schlüsseldatei. Dort holt Docker Compose das neue Image und startet neu.
+
+So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen Weg nicht nötig, es würde Geheimnisse [im Klartext unter `~/.aspire/deployments`](https://aspire.dev/deployment/deployment-state-caching/) ablegen.
+
+**Zugang und Sicherheit**
+
+- **Tunnel:** `cloudflared` läuft als Container im selben Compose-Netz und baut die Verbindung von innen auf. Die Anwendung veröffentlicht keinen eigenen Port. [WebSockets](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/), die Blazor braucht, werden unterstützt.
+- **Anmeldung:** Cloudflare Access lässt nur eingetragene E-Mail-Adressen zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
+- **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
+- **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.
+- **Aspire-Dashboard:** nur im internen Netz, nie über den Tunnel, da es Logs und Traces zeigt.
+- **Geheimnisse:** Der private RSA-Schlüssel liegt als Datei auf der VM und wird nur lesend eingebunden. Er, die Zugangsdaten der Depotanbieter und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
+- **Logs und Traces:** Keine IBANs, Beträge, Umsatztexte oder Tokens.
+
+**Daten**
+
+- **Speicherort:** Die SQLite-Datei liegt in einem eigenen Volume auf einem verschlüsselten Datenträger.
+- **Backup:** Täglich über die Backup-Funktion von SQLite, verschlüsselt auf ein zweites Gerät. Eine laufende Datenbankdatei nicht einfach kopieren. Die Wiederherstellung einmal testen, bevor echte Historie entsteht, weil Banken alte Umsätze später oft nicht mehr liefern.
+- **Überwachung:** Die Startseite zeigt je Bank den letzten erfolgreichen Abruf, Fehler und das Ablaufdatum der Freigabe.
+- **Updates:** Vor jeder Schemaänderung entsteht automatisch ein Backup.
+
+## Offene Entscheidungen
+
+| Frage | Annahme bis dahin | Auswirkung |
+|---|---|---|
+| Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping, sonst CSV-Datei | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
+| Woher kommen die Kurse? | Ein Anbieter mit Tageskursen | Kosten, Abdeckung |
+| Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, gleiche Sicht für alle | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
+
+## Lizenz
+
+[MIT](LICENSE)
