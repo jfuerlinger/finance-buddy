@@ -18,3 +18,9 @@ regex = '''\b(?:(?:AT|LT|LU)\d{2}(?: ?[0-9A-Z]{4}){4}|(?:DE\d{2}(?: ?\d{4}){4} ?
       '''^AT61 ?1904 ?3002 ?3457 ?3201$''',
       '''^DE89 ?3704 ?0044 ?0532 ?0130 ?00$''',
     ]
+
+[[rules]]
+id = "cloudflare-tunnel-token"
+description = "Token eines Cloudflare Tunnels (Base64 von {\"a\":...)."
+regex = '''\beyJhIjoi[A-Za-z0-9+/_-]{60,}={0,2}'''
+keywords = ["eyjhijoi"]

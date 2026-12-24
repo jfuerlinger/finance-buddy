@@ -32,6 +32,9 @@ credentials.toml
 /secrets/
 /.secrets/
 
+# Cloudflare Tunnel (Zugangsdaten liegen in ~/.cloudflared)
+.cloudflared/
+
 # Tokens und Sitzungen
 *.jwt
 *.token
@@ -79,6 +82,12 @@ camt.*.xml
 *.har
 
 # Abhängigkeiten und Build-Ergebnisse
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+TestResults/
+aspire-output/
 node_modules/
 dist/
 
