@@ -116,7 +116,7 @@ Historie `/connect` erneut öffnen und bei der Bank bestätigen. Vorhandene Ums�
 ## Noch offen
 
 - Ob Enable Banking `localhost` als Redirect URL annimmt und ob die N26 unter DE oder AT geführt wird, zeigt sich erst im Control Panel und in `/banks`.
-- Der Dienst hat keine eigene Anmeldung. Bis er hinter Cloudflare Access läuft, darf er nur auf `localhost` erreichbar sein. Für den späteren Betrieb lässt sich die Rückleitung über `EnableBanking:RedirectUrl` ändern.
+- In der Entwicklung hat der Dienst keine Anmeldung und darf nur auf `localhost` erreichbar sein. Im Betrieb verlangt er ein Token von Cloudflare Access (siehe [README](../README.md#betrieb)). Dort zeigt `EnableBanking:RedirectUrl` auf die öffentliche Adresse, die auch bei Enable Banking eingetragen sein muss.
 
 ## Quellen
 

@@ -1,0 +1,11 @@
+# Nur was das Image braucht, damit keine lokalen Schlüssel oder Daten hineingeraten.
+*
+!global.json
+!Directory.Build.props
+!src
+**/bin
+**/obj
+**/*.pem
+**/*.db*
+**/.env*
+**/*.local.json
