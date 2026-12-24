@@ -19,6 +19,7 @@ else
     <div class="scroll">
         <PanelHead Label="Einnahmen und Ausgaben" Hint="Monat auswählen öffnet die Umsätze"><MonthLegend /></PanelHead>
         <MonthChart Months="_totals" Currency="@State.Currency" AccountId="_accountId" />
+        <Gap />
         <PanelHead Label="Nach Monat" Hint="@($"Gerundet auf ganze {(State.Currency == "EUR" ? "Euro" : State.Currency)} · Umbuchungen zählen nicht mit")" />
         <div class="sf-gridwrap gridwrap" tabindex="0" role="region" aria-label="Tabelle nach Monat">
             <table class="sf-grid body">

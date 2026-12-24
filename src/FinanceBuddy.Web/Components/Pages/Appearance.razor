@@ -5,13 +5,7 @@
 <div class="scroll">
     <PanelHead Label="Farben" />
     <form class="connect" method="post" @formname="darstellung" @onsubmit="Save">
-        <fieldset class="choices">
-            <legend class="sr-only">Farben</legend>
-            @foreach (var (id, name) in Themes.All)
-            {
-                <label class="choice"><input type="radio" name="Theme" value="@id" checked="@(id == Themes.Read(Http.Request))" /> @name</label>
-            }
-        </fieldset>
+        <SelectField Name="Theme" Label="Farben" Value="@Themes.Read(Http.Request)" Options="Themes.All" />
         <button class="sf-btn sf-btn--primary body">Speichern</button>
     </form>
 </div>

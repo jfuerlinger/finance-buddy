@@ -44,12 +44,12 @@ SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort ni
 
 ### Oberfläche
 
-Das Menü folgt dem [Project Buddy](https://github.com/jfuerlinger/project-buddy), Farben, Schrift und Bausteine kommen aus dem Design-System „Software Factory“.
+Das Menü folgt dem [Project Buddy](https://github.com/jfuerlinger/project-buddy), Farben, Schrift und Bausteine kommen aus dem Design-System „Software Factory“. `tokens.css` und `factory.css` sind von dort übernommen und werden nicht von Hand geändert. Abweichend davon ist die Oberfläche deutsch.
 
 | Seite | Inhalt |
 |---|---|
 | Übersicht | Gesamtsaldo, laufender Monat, Saldoverlauf, Einnahmen und Ausgaben je Monat, größte Ausgaben |
-| Umsätze | Suche, Filter nach Zeitraum, Konto, Art und Betrag, Summen der Treffer, alle Angaben je Umsatz |
+| Umsätze | Suche und Filter, links die Gegenseiten mit Summe, rechts die Umsätze, darunter alle Angaben zum gewählten Umsatz |
 | Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite |
 | Konto | Saldo, Verlauf und letzte Umsätze eines Kontos |
 | Einstellungen | Konten verbinden und abrufen, helle oder dunkle Darstellung |

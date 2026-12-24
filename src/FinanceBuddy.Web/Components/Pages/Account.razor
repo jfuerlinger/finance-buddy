@@ -5,8 +5,8 @@
 @if (_account is not null)
 {
     <PageHead Title="@(_account.Account.Name ?? _account.Account.BankName)" Sub="@($"{_account.Account.BankName} · {string.Join(", ", _account.Account.Owners)}")">
-        <a class="sf-btn body" href="@State.Link("/umsaetze", ("konto", Id.ToString()))">Alle Umsätze</a>
-        <a class="sf-btn body" href="@State.Link("/auswertung", ("konto", Id.ToString()))">Auswertung</a>
+        <a class="sf-btn body" href="@State.Link("/umsaetze", ("konto", Id.ToString()))">Umsätze öffnen</a>
+        <a class="sf-btn body" href="@State.Link("/auswertung", ("konto", Id.ToString()))">Auswertung öffnen</a>
     </PageHead>
     <div class="scroll">
         <div class="kpis">
@@ -20,10 +20,12 @@
         {
             <p class="iban"><span class="sf-label label">IBAN</span> <span class="code">@Format.Iban(iban)</span></p>
         }
+        <Gap />
         <section>
             <PanelHead Label="Saldo" Hint="@(_history.Count > 0 ? $"Seit {Format.Day(_history[0].Day)}, aus den Umsätzen zurückgerechnet" : null)" />
             <BalanceChart Points="_history" Currency="@Currency" />
         </section>
+        <Gap />
         <section>
             <PanelHead Label="Letzte Umsätze" />
             @if (_latest.Count == 0)

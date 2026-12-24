@@ -1,12 +1,12 @@
 namespace FinanceBuddy.Web;
 
-/// <summary>Hell, dunkel oder wie das Gerät. Die Wahl steht in einem Cookie, damit die Seite schon richtig ankommt.</summary>
+/// <summary>Hell, dunkel oder wie das Gerät. Ohne Wahl gilt hell, wie im Design-System. Die Wahl steht in einem Cookie, damit die Seite schon richtig ankommt.</summary>
 public static class Themes
 {
     private const string Cookie = "theme";
 
     public static readonly IReadOnlyList<(string Id, string Name)> All =
-        [("system", "Wie das Gerät"), ("light", "Hell"), ("dark", "Dunkel")];
+        [("light", "Hell"), ("dark", "Dunkel"), ("system", "Wie das Gerät")];
 
     public static string Read(HttpRequest request) => Known(request.Cookies[Cookie]);
 

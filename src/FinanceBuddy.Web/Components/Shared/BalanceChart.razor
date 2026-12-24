@@ -12,7 +12,7 @@ else
         {
             <div class="chart__slot @(index > _shown.Count / 2 ? "chart__slot--late" : null)" style="left: @Format.Css(X(index) - Width / 2)%; width: @Format.Css(Width)%; --y: @Format.Css(_scale.Top(point.AmountMinor))%">
                 <span class="chart__dot"></span>
-                <span class="chart__tip caption"><strong>@Format.Amount(point.AmountMinor, Currency)</strong>@Format.Day(point.Day)</span>
+                <span class="chart__tip sf-tip__bubble caption"><strong>@Format.Amount(point.AmountMinor, Currency)</strong>@Format.Day(point.Day)</span>
             </div>
         }
         @foreach (var (month, index) in Months)
