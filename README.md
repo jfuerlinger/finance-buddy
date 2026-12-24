@@ -21,28 +21,36 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 
 **Nicht vorgesehen:** Überweisungen oder Wertpapieraufträge (die Anwendung liest nur), Nutzung durch Dritte, Steuerberechnung, native Apps für iOS und Android.
 
-**[Annahme]** Es gibt eine Anmeldung für einen Haushalt und keine getrennten Benutzer mit eigenen Rechten.
+**[Annahme]** Die Anwendung ist für einen Haushalt. Alle zugelassenen Personen sehen dasselbe, getrennte Benutzer mit eigenen Rechten gibt es nicht.
 
 ## Technik
 
-**[Annahme]** Die Auswahl ist eine Empfehlung und noch nicht bestätigt.
+Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) und der Betrieb auf einem eigenen Proxmox-Host hinter Cloudflare. Der Rest der Tabelle ist die Empfehlung dazu.
 
-| Bereich | Empfehlung | Begründung |
+| Bereich | Auswahl | Begründung |
 |---|---|---|
-| Sprache und Laufzeit | C# mit .NET 10 (LTS) | [Support bis 14.11.2028](https://dotnet.microsoft.com/en-us/platform/support/policy). `decimal` rechnet Geldbeträge und Stückzahlen ohne Rundungsfehler von Gleitkommazahlen. |
-| Oberfläche | Blazor Web App, [interaktiv am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. |
+| Sprache und Laufzeit | C# mit .NET 11 | Vorgabe. [Support bis 14.11.2028](https://dotnet.microsoft.com/en-us/platform/support/policy), gleich lang wie bei .NET 10. `decimal` rechnet Kurse und Stückzahlen ohne Rundungsfehler von Gleitkommazahlen. |
+| Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost beschreibt alle Teile für Entwicklung und Betrieb und erzeugt daraus [Docker Compose](https://aspire.dev/deployment/docker-compose/). Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
+| Oberfläche | Blazor Web App, [interaktiv am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | **[Annahme]** Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
-| Datenbank | SQLite mit EF Core | Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
-| Auslieferung | Ein Docker-Container | Gleicher Ablauf am Entwicklungsrechner und im Betrieb. |
+| Datenbank | SQLite | **[Annahme]** Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
+| Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
 | Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien | Tests laufen ohne Bankzugang. |
 
-**Verworfene Alternativen**
-
-- **TypeScript mit Node.js und React:** mehr fertige Diagramme und UI-Bausteine, dafür mehr Einzelpakete zu pflegen. Beträge brauchen eine Zusatzbibliothek oder durchgehend Ganzzahlen.
-- **Python mit FastAPI und React:** stark bei Auswertungen und Datei-Import, dafür zwei Sprachen und zwei Builds.
-- **PostgreSQL statt SQLite:** erst sinnvoll, wenn mehrere Prozesse gleichzeitig schreiben.
+**Warum SQLite und nicht PostgreSQL?** Aspire könnte PostgreSQL als Container mitstarten. Das lohnt sich erst, wenn mehrere Prozesse gleichzeitig schreiben. Bis dahin gilt: Nur `FinanceBuddy.Web` öffnet die Datenbankdatei.
 
 SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort nicht in SQL sortieren oder vergleichen](https://learn.microsoft.com/ef/core/providers/sqlite/limitations). Daher gelten die Regeln unter [Datenmodell](#datenmodell).
+
+### Projektstruktur
+
+| Projekt | Aufgabe |
+|---|---|
+| `src/FinanceBuddy.AppHost` | Aspire: startet lokal alles und beschreibt den Betrieb |
+| `src/FinanceBuddy.Web` | ASP.NET-Core-Anwendung: Oberfläche, Rückleitung der Bank, täglicher Abruf |
+| `src/FinanceBuddy.Banking` | Enable-Banking-Client, Abruflogik, Speicherung |
+| `tests/FinanceBuddy.Banking.Tests` | Tests mit erfundenen Daten |
+
+Aspire 17 verlangt für den AppHost mindestens .NET 10, das Paket [`Aspire.Hosting.AppHost`](https://www.nuget.org/packages/Aspire.Hosting.AppHost) unterstützt auch .NET 11. `Aspire.AppHost.Sdk` und `AddProject` sind [veraltet](https://devblogs.microsoft.com/aspire/whats-new-aspire-17/), neue Projekte verwenden `Microsoft.NET.Sdk` und `AddDotnetProject`.
 
 ## Architektur
 
@@ -50,21 +58,25 @@ Eine Anwendung mit klar getrennten Modulen. Jede Datenquelle steckt hinter einer
 
 ```mermaid
 flowchart LR
-    Browser["Browser"] --> UI["Oberfläche (Blazor)"]
-    subgraph App["Finance Buddy (ein Container)"]
-        UI --> Core["Auswertung: Kategorien, Vermögen, Rendite"]
-        Job["Täglicher Abruf"] --> Bank["Kontenquelle"]
-        Job --> Price["Kursquelle"]
-        UI --> Import["Depot-Import"]
+    Browser["Browser"] --> CF["Cloudflare Access"]
+    CF --> Tunnel["cloudflared"]
+    subgraph VM["Eigener Proxmox-Host (Docker Compose, erzeugt von Aspire)"]
+        Tunnel --> UI["Oberfläche (Blazor)"]
+        subgraph App["FinanceBuddy.Web"]
+            UI --> Core["Auswertung: Kategorien, Vermögen, Rendite"]
+            Job["Täglicher Abruf"] --> Bank["Kontenquelle"]
+            Job --> Price["Kursquelle"]
+            UI --> Import["Depot-Import"]
+        end
         Core --> DB[("SQLite")]
         Bank --> DB
         Price --> DB
         Import --> DB
+        App -. "Logs, Traces" .-> Dash["Aspire-Dashboard"]
     end
     Bank --> EB["Enable Banking API"]
     EB --> Banks["Banken"]
     Price --> Quotes["Anbieter für Kursdaten"]
-    Files["Depot-Export (CSV/PDF)"] --> Import
 ```
 
 ### Konten über Enable Banking
@@ -120,7 +132,8 @@ Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanki
 
 ```mermaid
 erDiagram
-    BANK_CONNECTION ||--o{ ACCOUNT : liefert
+    CONNECTION ||--o{ ACCOUNT : liefert
+    CONNECTION ||--o{ FETCH_ATTEMPT : protokolliert
     ACCOUNT ||--o{ BALANCE : hat
     ACCOUNT ||--o{ TRANSACTION : enthält
     CATEGORY |o--o{ TRANSACTION : ordnet
@@ -135,17 +148,18 @@ erDiagram
 
 | Tabelle | Zweck | Wichtige Felder |
 |---|---|---|
-| `bank_connection` | Freigabe bei einer Bank | Bank, Session-ID, gültig bis, Status, letzter Abruf |
-| `account` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
-| `balance` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
-| `transaction` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie |
-| `category` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
-| `category_rule` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
-| `portfolio` | Depot | Name, Anbieter, Währung |
-| `security` | Wertpapier | ISIN, Name, Anlageklasse, Währung |
-| `portfolio_entry` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
-| `price` | Tageskurs | Wertpapier, Datum, Kurs, Währung, Quelle |
-| `net_worth_item` | Tageswert eines Kontos oder Depots | Datum, Konto oder Depot, Wert in EUR |
+| `connections` | Freigabe bei einer Bank | Bank, Session-ID, gültig bis, Status, letzter Abruf |
+| `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
+| `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
+| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie |
+| `fetch_attempts` | Protokoll der Abrufe, schützt vor dem Tageslimit der Bank | Freigabe, Zeitpunkt, Auslöser, Ergebnis |
+| `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
+| `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
+| `portfolios` | Depot | Name, Anbieter, Währung |
+| `securities` | Wertpapier | ISIN, Name, Anlageklasse, Währung |
+| `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
+| `prices` | Tageskurs | Wertpapier, Datum, Kurs, Währung, Quelle |
+| `net_worth_items` | Tageswert eines Kontos oder Depots | Datum, Konto oder Depot, Wert in EUR |
 
 **Regeln**
 
@@ -155,31 +169,46 @@ erDiagram
 - **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
 - **Umbuchungen** zwischen eigenen Konten zählen weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
 - **Positionen** werden aus den Depotbuchungen berechnet und nicht gespeichert.
-- **Vermögensverlauf:** `net_worth_item` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.
+- **Vermögensverlauf:** `net_worth_items` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.
 - **Fremdwährungen** werden zum Tageskurs in EUR umgerechnet. **[Annahme]** Die Leitwährung ist EUR.
 
 ## Betrieb
 
-**[Annahme]** Finance Buddy läuft als Docker-Container dauerhaft auf einem Gerät im Heimnetz und ist nicht aus dem Internet erreichbar.
+Finance Buddy läuft als Docker Compose auf einem eigenen Proxmox-Host. Zugriff gibt es nur über Cloudflare. **[Annahme]** Docker läuft dort in einer eigenen Linux-VM.
 
-- **Zugriff:** Anmeldung mit Passwort und HTTPS auch im Heimnetz. Von unterwegs nur über VPN.
-- **Rückleitung der Bank:** Die Callback-Adresse muss in Enable Banking eingetragen sein. Geöffnet wird sie vom eigenen Browser, daher sollte eine Adresse im Heimnetz genügen. **[Annahme]** Die Doku nennt keine Regeln für `localhost` oder interne Adressen, das ist beim ersten Konto zu prüfen.
-- **Geheimnisse:** Der private RSA-Schlüssel liegt als Datei außerhalb des Repositorys und wird nur lesend in den Container eingebunden. Er erscheint nie in Logs oder in der Datenbank.
-- **Daten:** Die SQLite-Datei liegt in einem eigenen Volume auf einem verschlüsselten Datenträger.
+**Ausrollen**
+
+1. Lokal startet `aspire run` die Anwendung samt Dashboard.
+2. `aspire publish` erzeugt `docker-compose.yaml` und eine leere `.env`. Beides enthält keine Geheimnisse.
+3. **[Annahme]** GitHub Actions baut das Image und legt es mit `aspire do push` in der GitHub Container Registry ab.
+4. Auf der VM stehen die ausgefüllte `.env` und die Schlüsseldatei. Dort holt Docker Compose das neue Image und startet neu.
+
+So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen Weg nicht nötig, es würde Geheimnisse [im Klartext unter `~/.aspire/deployments`](https://aspire.dev/deployment/deployment-state-caching/) ablegen.
+
+**Zugang und Sicherheit**
+
+- **Tunnel:** `cloudflared` läuft als Container im selben Compose-Netz und baut die Verbindung von innen auf. Die Anwendung veröffentlicht keinen eigenen Port. [WebSockets](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/), die Blazor braucht, werden unterstützt.
+- **Anmeldung:** Cloudflare Access lässt nur eingetragene E-Mail-Adressen zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
+- **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
+- **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.
+- **Aspire-Dashboard:** nur im internen Netz, nie über den Tunnel, da es Logs und Traces zeigt.
+- **Geheimnisse:** Der private RSA-Schlüssel liegt als Datei auf der VM und wird nur lesend eingebunden. Er und das Tunnel-Token erscheinen nie in Repository, Image, Logs oder Datenbank.
+- **Logs und Traces:** Keine IBANs, Beträge, Umsatztexte oder Tokens.
+
+**Daten**
+
+- **Speicherort:** Die SQLite-Datei liegt in einem eigenen Volume auf einem verschlüsselten Datenträger.
 - **Backup:** Täglich über die Backup-Funktion von SQLite, verschlüsselt auf ein zweites Gerät. Eine laufende Datenbankdatei nicht einfach kopieren. Die Wiederherstellung einmal testen, bevor echte Historie entsteht, weil Banken alte Umsätze später oft nicht mehr liefern.
 - **Überwachung:** Die Startseite zeigt je Bank den letzten erfolgreichen Abruf, Fehler und das Ablaufdatum der Freigabe.
-- **Logs:** Keine IBANs, Beträge, Umsatztexte oder Tokens.
-- **Updates:** Schemaänderungen laufen beim Start als EF-Core-Migration, davor entsteht automatisch ein Backup.
+- **Updates:** Vor jeder Schemaänderung entsteht automatisch ein Backup.
 
 ## Offene Entscheidungen
 
 | Frage | Annahme bis dahin | Auswirkung |
 |---|---|---|
-| Welche Technik? | C# mit .NET 10 und Blazor | Gesamter Code |
-| Wo läuft die Anwendung? | Docker-Container im Heimnetz | Anmeldung, Callback-Adresse, Backup |
 | Welche Banken und Kontoarten? | Österreichische Privatkonten | Umfang des ersten Abrufs |
 | Welche Depotanbieter? | Import aus Dateien | Importformate, Kursquelle |
-| Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, eine Anmeldung | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
+| Nur eigene oder auch gemeinsame und Konten anderer Haushaltsmitglieder? | Ein Haushalt, gleiche Sicht für alle | Verknüpfung bei Enable Banking, Datenmodell. Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Abschnitt „Restriction of Use“) sind dazu noch zu prüfen. |
 
 ## Lizenz
 
