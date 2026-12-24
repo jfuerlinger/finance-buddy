@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace FinanceBuddy.Banking.Tests;
 
 public sealed class BankingStoreTests : IDisposable
@@ -154,6 +156,77 @@ public sealed class BankingStoreTests : IDisposable
 
         Assert.Empty(_store.GetTransactions(account.Id));
         Assert.Empty(_store.GetLatestBalances(account.Id));
+    }
+
+    [Fact]
+    public void Konto_der_Gegenseite_und_Bankangaben_werden_gespeichert()
+    {
+        var account = LinkAccount();
+        var item = Sample.Booked("10.00", "2026-12-01", "R1") with
+        {
+            CreditorAccount = new AccountIdentification("DE89370400440532013000"),
+            DebtorAccount = new AccountIdentification("AT611904300234573201"),
+            BankTransactionCode = new BankTransactionCode("SEPA-Überweisung", "PMNT", "ICDT"),
+            ReferenceNumber = "RF18",
+            MerchantCategoryCode = "5411",
+        };
+
+        Save(account, null, item, item with { CreditDebitIndicator = "CRDT", EntryReference = "R2" });
+
+        var stored = _store.GetTransactions(account.Id);
+        Assert.Equal(["DE89370400440532013000", "AT611904300234573201"], stored.Select(t => t.CounterpartyAccount));
+        Assert.Equal(("SEPA-Überweisung", "RF18", "5411"), (stored[0].BankCode, stored[0].Reference, stored[0].MerchantCategory));
+    }
+
+    [Fact]
+    public void Gegenkonto_ohne_IBAN_nutzt_die_andere_Kennung()
+    {
+        var account = LinkAccount();
+
+        Save(account, null, Sample.Booked("10.00", "2026-12-01", "R1") with
+        {
+            CreditorAccount = new AccountIdentification(null, new OtherIdentification("12345", "BBAN")),
+        });
+
+        Assert.Equal("12345", Assert.Single(_store.GetTransactions(account.Id)).CounterpartyAccount);
+    }
+
+    [Fact]
+    public void Erneuter_Abruf_ergaenzt_fehlende_Angaben_ohne_den_Umsatz_zu_verdoppeln()
+    {
+        var account = LinkAccount();
+        var item = Sample.Booked("10.00", "2026-12-01"); // ohne Referenz der Bank
+        Save(account, null, item);
+
+        Assert.Equal(0, Save(account, null, item with { CreditorAccount = new AccountIdentification("DE89370400440532013000") }));
+
+        Assert.Equal("DE89370400440532013000", Assert.Single(_store.GetTransactions(account.Id)).CounterpartyAccount);
+    }
+
+    [Fact]
+    public void Datenbank_der_ersten_Version_wird_ohne_Datenverlust_erweitert()
+    {
+        var path = _folder.File("alt.db");
+        using (var old = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            old.Open();
+            using var command = old.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE transactions (
+                    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, dedupe_key TEXT NOT NULL, status TEXT NOT NULL,
+                    booking_date TEXT, value_date TEXT, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL,
+                    counterparty TEXT, description TEXT, removed_at TEXT, UNIQUE (account_id, dedupe_key));
+                INSERT INTO transactions (account_id, dedupe_key, status, amount_minor, currency, counterparty)
+                VALUES (1, 'ref:R1|-1000EUR', 'BOOK', -1000, 'EUR', 'Supermarkt');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        using (new BankingStore(path)) { }
+        using var store = new BankingStore(path); // Ein zweiter Start darf nichts mehr ändern.
+
+        var kept = Assert.Single(store.GetTransactions(1));
+        Assert.Equal(("Supermarkt", null), (kept.Counterparty, kept.CounterpartyAccount));
     }
 
     [Fact]

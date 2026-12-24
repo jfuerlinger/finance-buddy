@@ -47,6 +47,17 @@ public sealed class AccountSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Nach_erneuter_Freigabe_kommt_wieder_die_laengste_Historie()
+    {
+        _http.Reply(OneTransaction).Reply(Balances).Reply(OneTransaction).Reply(Balances);
+        await _sync.SyncAsync(Account);
+
+        await _sync.SyncAsync(Account, afterAuthorization: true);
+
+        Assert.Equal("/accounts/uid-1/transactions?strategy=longest", _http.Requests[2].PathAndQuery);
+    }
+
+    [Fact]
     public async Task Fuenfter_Abruf_in_24_Stunden_wird_lokal_gestoppt()
     {
         for (var i = 0; i < 4; i++)

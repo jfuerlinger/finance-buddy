@@ -79,9 +79,16 @@ So geht Finance Buddy damit um:
 - Ersetzt die Bank eine Buchung, wird die alte ausgeblendet, aber nicht gelöscht (`removed_at`).
 - Vorgemerkte Umsätze werden bei jedem Abruf durch den aktuellen Stand ersetzt.
 
+## Details zu den Umsätzen
+
+`GET /accounts/{id}/transactions` zeigt neben Betrag und Text auch das Konto der Gegenseite (`counterpartyAccount`), Valutadatum,
+Buchungsart, Referenz und Händlerkategorie, soweit die Bank sie liefert. Kartenzahlungen haben kein Gegenkonto.
+
+Umsätze aus einem älteren Stand von Finance Buddy werden beim nächsten Abruf ergänzt, soweit er zurückreicht. Für die volle
+Historie `/connect` erneut öffnen und bei der Bank bestätigen. Vorhandene Umsätze werden dabei ergänzt, nicht verdoppelt.
+
 ## Noch offen
 
-- Der Abruf ist nur mit Testdaten geprüft, noch nicht gegen die echte API.
 - Ob Enable Banking `localhost` als Redirect URL annimmt und ob die N26 unter DE oder AT geführt wird, zeigt sich erst im Control Panel und in `/banks`.
 - Der Dienst hat keine eigene Anmeldung. Bis er hinter Cloudflare Access läuft, darf er nur auf `localhost` erreichbar sein. Für den späteren Betrieb lässt sich die Rückleitung über `EnableBanking:RedirectUrl` ändern.
 

@@ -15,7 +15,12 @@ public sealed record AuthorizationStart(string Url);
 
 public sealed record SessionAccess(DateTimeOffset ValidUntil);
 
-public sealed record AccountIdentification(string? Iban = null);
+public sealed record AccountIdentification(string? Iban = null, OtherIdentification? Other = null);
+
+/// <summary>Kennung für Konten ohne IBAN.</summary>
+public sealed record OtherIdentification(string? Identification = null, string? SchemeName = null);
+
+public sealed record BankTransactionCode(string? Description = null, string? Code = null, string? SubCode = null);
 
 public sealed record BankAccount(
     string? Uid,
@@ -48,7 +53,12 @@ public sealed record Transaction(
     DateOnly? TransactionDate = null,
     Party? Creditor = null,
     Party? Debtor = null,
-    IReadOnlyList<string>? RemittanceInformation = null);
+    IReadOnlyList<string>? RemittanceInformation = null,
+    AccountIdentification? CreditorAccount = null,
+    AccountIdentification? DebtorAccount = null,
+    BankTransactionCode? BankTransactionCode = null,
+    string? ReferenceNumber = null,
+    string? MerchantCategoryCode = null);
 
 public sealed record TransactionPage(IReadOnlyList<Transaction> Transactions, string? ContinuationKey = null);
 
