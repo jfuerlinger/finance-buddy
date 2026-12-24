@@ -13,7 +13,9 @@ else
                      Options="@([("6", "Letzte 6 Monate"), ("", "Letzte 12 Monate"), ("24", "Letzte 24 Monate")])" />
         <SelectField Name="konto" Label="Konto" Value="@_accountId?.ToString()"
                      Options="@(State.Household.Accounts.Select(a => (a.Account.Id.ToString(), a.Account.Name ?? a.Account.BankName)).Prepend(("", "Alle Konten")))" />
-        <SelectField Name="art" Label="Gegenseiten" Value="@(_kind == EntryKind.Income ? "einnahmen" : "")"
+        <SelectField Name="nach" Label="Aufteilung" Value="@(_byCategory ? Categories : "")"
+                     Options="@([("", "Nach Gegenseite"), (Categories, "Nach Kategorie")])" />
+        <SelectField Name="art" Label="Art" Value="@(_kind == EntryKind.Income ? "einnahmen" : "")"
                      Options="@([("", "Ausgaben"), ("einnahmen", "Einnahmen")])" />
     </FilterForm>
     <div class="scroll">
@@ -51,37 +53,37 @@ else
                 </tbody>
                 <tbody>
                     <tr class="is-group">
-                        <th scope="rowgroup" class="sf-grid__name body-strong">@(_kind == EntryKind.Income ? "Einnahmen von" : "Ausgaben an")</th>
-                        <td class="sf-grid__sum body-strong">@Rounded(_partners.Sum(p => p.SumMinor))</td>
+                        <th scope="rowgroup" class="sf-grid__name body-strong">@GroupTitle</th>
+                        <td class="sf-grid__sum body-strong">@Rounded(_groups.Sum(p => p.SumMinor))</td>
                         @foreach (var month in _months)
                         {
                             <td class="@Current(month)"></td>
                         }
                     </tr>
-                    @foreach (var partner in _partners.Take(Shown))
+                    @foreach (var group in _groups.Take(Shown))
                     {
                         <tr>
-                            <th scope="row" class="sf-grid__name"><a class="ellipsis" href="@PartnerLink(partner)" title="@partner.Partner">@partner.Partner</a></th>
-                            <td class="sf-grid__sum body-strong">@Rounded(partner.SumMinor)</td>
+                            <th scope="row" class="sf-grid__name"><a class="ellipsis" href="@GroupLink(group)" title="@group.Name">@group.Name</a></th>
+                            <td class="sf-grid__sum body-strong">@Rounded(group.SumMinor)</td>
                             @foreach (var month in _months)
                             {
                                 <td class="@Current(month)">
-                                    @if (partner.ByMonth.TryGetValue(month, out var sum))
+                                    @if (group.ByMonth.TryGetValue(month, out var sum))
                                     {
-                                        <a class="celllink" href="@State.MonthLink(month, [("partner", partner.Partner), .. Parameters])">@Rounded(sum)</a>
+                                        <a class="celllink" href="@State.MonthLink(month, [Only(group), .. Parameters])">@Rounded(sum)</a>
                                     }
                                 </td>
                             }
                         </tr>
                     }
-                    @if (_partners.Count > Shown)
+                    @if (_groups.Count > Shown)
                     {
                         <tr>
-                            <th scope="row" class="sf-grid__name">Weitere @(_partners.Count - Shown)</th>
-                            <td class="sf-grid__sum body-strong">@Rounded(_partners.Skip(Shown).Sum(p => p.SumMinor))</td>
+                            <th scope="row" class="sf-grid__name">Weitere @(_groups.Count - Shown)</th>
+                            <td class="sf-grid__sum body-strong">@Rounded(_groups.Skip(Shown).Sum(p => p.SumMinor))</td>
                             @foreach (var month in _months)
                             {
-                                <td class="@Current(month)">@Rounded(_partners.Skip(Shown).Sum(p => p.ByMonth.GetValueOrDefault(month)))</td>
+                                <td class="@Current(month)">@Rounded(_groups.Skip(Shown).Sum(p => p.ByMonth.GetValueOrDefault(month)))</td>
                             }
                         </tr>
                     }
@@ -93,12 +95,15 @@ else
 
 @code {
     private const int Shown = 40;
+    private const string Categories = "kategorie";
+    private const string Uncategorized = "Ohne Kategorie";
 
     private IReadOnlyList<DateOnly> _months = [];
     private long? _accountId;
     private EntryKind _kind;
+    private bool _byCategory;
     private IReadOnlyList<MonthTotal> _totals = [];
-    private IReadOnlyList<PartnerTotal> _partners = [];
+    private IReadOnlyList<GroupTotal> _groups = [];
     private IReadOnlyDictionary<DateOnly, long> _balances = new Dictionary<DateOnly, long>();
 
     private (string, string?)[] Parameters =>
@@ -127,13 +132,29 @@ else
         var entries = State.Household.Entries.Where(filter.Matches).ToList();
         var accounts = State.Household.Accounts.Where(a => _accountId is null || a.Account.Id == _accountId).ToList();
         _totals = Statistics.ByMonth(entries, _months, State.Currency);
-        _partners = Statistics.ByPartner(entries, _months, State.Currency, _kind);
+        _byCategory = State.Value("nach") == Categories;
+        _groups = _byCategory
+            ? Statistics.ByCategory(entries, _months, State.Currency, _kind, Uncategorized)
+            : Statistics.ByPartner(entries, _months, State.Currency, _kind);
         _balances = Statistics.BalanceHistory(accounts, entries, State.Currency, _months[0], State.Today)
             .GroupBy(p => Statistics.MonthOf(p.Day)).ToDictionary(m => m.Key, m => m.Last().AmountMinor);
     }
 
-    private string PartnerLink(PartnerTotal partner) => State.Link("/umsaetze",
-        [("partner", partner.Partner), ("zeitraum", "eigen"), ("von", PageState.Iso(_months[0])), .. Parameters]);
+    private string GroupTitle => (_kind, _byCategory) switch
+    {
+        (EntryKind.Income, false) => "Einnahmen von",
+        (EntryKind.Income, true) => "Einnahmen nach Kategorie",
+        (_, false) => "Ausgaben an",
+        _ => "Ausgaben nach Kategorie",
+    };
+
+    /// <summary>Filter, der in der Umsatzliste genau diese Zeile zeigt.</summary>
+    private (string, string?) Only(GroupTotal group) => _byCategory
+        ? ("kategorie", State.Household.Categories.FirstOrDefault(c => c.Name == group.Name)?.Id.ToString() ?? Transactions.WithoutCategory)
+        : ("partner", group.Name);
+
+    private string GroupLink(GroupTotal group) => State.Link("/umsaetze",
+        [Only(group), ("zeitraum", "eigen"), ("von", PageState.Iso(_months[0])), .. Parameters]);
 
     private string? Current(DateOnly month) => month == _months[^1] ? "is-current" : null;
 

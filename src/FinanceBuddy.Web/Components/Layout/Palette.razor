@@ -32,6 +32,7 @@
         ("/auswertung", "chart", "Auswertung", "Seite"),
         .. State.Household.Accounts.Select(a => ($"/konten/{a.Account.Id}", "card", a.Account.Name ?? a.Account.BankName, "Konto · " + a.Account.BankName)),
         ("/einstellungen/verbindungen", "link", "Verbindungen", "Einstellungen"),
+        ("/einstellungen/kategorien", "tag", "Kategorien", "Einstellungen"),
         ("/einstellungen/darstellung", "contrast", "Darstellung", "Einstellungen"),
     ];
 }

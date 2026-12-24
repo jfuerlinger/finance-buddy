@@ -1,4 +1,6 @@
 @inject PageState State
+@inject BankingStore Store
+@inject NavigationManager Navigation
 
 <aside class="detail" aria-label="Umsatz">
     <div class="sf-panelhead">
@@ -20,6 +22,24 @@
                 <dt class="sf-label label">Betrag</dt>
                 <dd class="facts__amount title"><AmountText Minor="Entry.AmountMinor" Currency="@Entry.Currency" Highlight="@(Entry.Kind == EntryKind.Income)" /></dd>
             </div>
+            @if (!Entry.IsTransfer)
+            {
+                <div>
+                    @if (Entry.IsBooked)
+                    {
+                        <form method="post" @formname="kategorie" @onsubmit="SaveCategory" data-enhance data-autosubmit>
+                            <SelectField Name="CategoryId" Label="Kategorie" Value="@Entry.Category?.Category.Id.ToString()" Options="CategoryOptions" />
+                            <noscript><button class="sf-btn body">Speichern</button></noscript>
+                        </form>
+                    }
+                    else
+                    {
+                        <span class="sf-label label">Kategorie</span>
+                        <p>@(Entry.Category?.Category.Name ?? "Ohne")</p>
+                    }
+                    <span class="sf-cell__sub caption">@CategoryNote</span>
+                </div>
+            }
             @foreach (var (label, value, code) in Facts.Where(f => !string.IsNullOrWhiteSpace(f.Value)))
             {
                 <div>
@@ -45,7 +65,34 @@
     [Parameter, EditorRequired] public Entry Entry { get; set; } = null!;
     [Parameter, EditorRequired] public string CloseHref { get; set; } = "";
 
+    [SupplyParameterFromForm(FormName = "kategorie")] private string? CategoryId { get; set; }
+
     private IReadOnlyList<Entry> _same = [];
+
+    private IEnumerable<(string, string)> CategoryOptions
+    {
+        get
+        {
+            var all = State.Household.Categories.Select(c => (c.Id.ToString(), c.Name));
+            return Entry.Category switch
+            {
+                null => all.Prepend(("", "Kategorie wählen")),
+                { IsAutomatic: false } => all.Prepend(("", "Automatisch zuordnen")),
+                _ => all,
+            };
+        }
+    }
+
+    /// <summary>Macht sichtbar, was gelernt wurde und woher eine Kategorie kommt.</summary>
+    private string CategoryNote => Entry.Category switch
+    {
+        _ when !Entry.IsBooked => "Lässt sich ändern, sobald der Umsatz gebucht ist.",
+        null => "Ähnliche Umsätze bekommen dieselbe Kategorie.",
+        { LearnedFrom: { } example } => $"Automatisch, wie „{example.Transaction.Counterparty ?? example.Transaction.Description}“ vom {Format.Day(example.Transaction.BookingDate)}.",
+        _ => State.Household.Entries.Count(e => e.Category?.LearnedFrom?.TransactionId == Entry.Id) is > 0 and var count
+            ? $"Selbst gewählt, gilt auch für {Format.Count(count, "ähnlichen Umsatz", "ähnliche Umsätze")}."
+            : "Selbst gewählt.",
+    };
 
     private IEnumerable<(string Label, string? Value, bool Code)> Facts =>
     [
@@ -58,6 +105,12 @@
         ("Referenz", Entry.Transaction.Reference, true),
         ("Händlerkategorie", Entry.Transaction.MerchantCategory, false),
     ];
+
+    private void SaveCategory()
+    {
+        Store.SetCategory(Entry.Id, long.TryParse(CategoryId, out var id) ? id : null, State.Now);
+        Navigation.NavigateTo(State.With());
+    }
 
     protected override void OnParametersSet() => _same =
         [.. State.Household.Entries.Where(e => e.IsBooked && e.Currency == Entry.Currency && string.Equals(e.Partner, Entry.Partner, StringComparison.OrdinalIgnoreCase))];

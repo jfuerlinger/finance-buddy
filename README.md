@@ -3,7 +3,7 @@
 Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://finanzfluss.de/copilot): alle Konten, Umsätze und Depots an einem Ort, mit Vermögensverlauf und kategorisierten Ausgaben.
 
 > **Stand: in Arbeit.** Fertig sind der Abruf über Enable Banking und die [Oberfläche](#oberfläche) für Konten und Umsätze.
-> Kategorien, Depots und Vermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
+> [Kategorien](#kategorien) lernt Finance Buddy aus deinen Zuordnungen. Depots und Vermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
 >
 > **[Annahme]** markiert, was noch nicht bestätigt ist. Die offenen Punkte stehen gesammelt unter [Offene Entscheidungen](#offene-entscheidungen).
 
@@ -15,7 +15,7 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 | Stufe | Inhalt |
 |---|---|
 | **1. Konten** | Banken über Enable Banking verbinden, Salden und Umsätze täglich abrufen, Kontenliste und Umsatzliste mit Suche |
-| **2. Ausgaben** | Kategorien, Regeln zur automatischen Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
+| **2. Ausgaben** | Kategorien mit selbst lernender Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
 | **3. Depots** | Bestände und Buchungen automatisch abrufen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
 | **4. Vermögen** | Gesamtvermögen über die Zeit, Aufteilung nach Anlageklasse, manuelle Werte wie Bargeld oder Kredite |
 | **Später** | Zeitgewichtete Rendite, Dividendenübersicht, Budgets, Vergleich mit Indizes |
@@ -46,15 +46,24 @@ Das Menü folgt dem [Project Buddy](https://github.com/jfuerlinger/project-buddy
 |---|---|
 | Übersicht | Gesamtsaldo, laufender Monat, Saldoverlauf, Einnahmen und Ausgaben je Monat, größte Ausgaben |
 | Umsätze | Suche und Filter, links die Gegenseiten mit Summe, rechts die Umsätze, darunter alle Angaben zum gewählten Umsatz |
-| Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite |
+| Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite oder Kategorie |
 | Konto | Saldo, Verlauf und letzte Umsätze eines Kontos |
-| Einstellungen | Konten verbinden und abrufen, helle oder dunkle Darstellung |
+| Einstellungen | Konten verbinden und abrufen, Kategorien verwalten, helle oder dunkle Darstellung |
 
 Ganz oben im Menü lässt sich die Person wählen, `Strg+K` oder `⌘K` öffnet die Suche. Für alle Auswertungen gilt:
 
 - Umbuchungen zwischen Konten des Haushalts und vorgemerkte Umsätze zählen nicht mit. Umbuchungen erkennt Finance Buddy an der IBAN der Gegenseite.
 - Der Saldoverlauf ist aus dem letzten Saldo und den Umsätzen zurückgerechnet. Er beginnt dort, wo für jedes Konto Umsätze vorliegen.
 - Beträge verschiedener Währungen werden nie addiert, sondern getrennt angezeigt.
+
+### Kategorien
+
+Wähle bei einem Umsatz eine Kategorie, und ähnliche Umsätze übernehmen sie sofort, auch alle künftigen. Das Lernen läuft vollständig in Finance Buddy, Kontodaten gehen an keinen fremden Dienst.
+
+- **Ähnlich** sind Umsätze derselben Richtung mit gleicher Gegenseite, gleichem Gegenkonto oder ähnlichem Namen, etwa eine andere Filiale. Wörter, die überall vorkommen, zählen wenig. Bei Zahlungsdiensten wie PayPal zählt nur der Buchungstext.
+- **Korrigieren:** Unter den ähnlichsten Beispielen entscheidet die Mehrheit der letzten fünf, bei Gleichstand das neueste. Eine einzelne Ausnahme kippt also keine gefestigte Zuordnung.
+- **Lieber offen als falsch:** Ohne ausreichend ähnliches Beispiel bleibt ein Umsatz ohne Kategorie. Der Filter „Ohne Kategorie“ zeigt, was noch fehlt.
+- Umbuchungen im Haushalt haben keine Kategorie. Vorgemerkte Umsätze zeigen nur die gelernte, weil sie bei jedem Abruf neu entstehen.
 
 ### Projektstruktur
 
@@ -214,10 +223,10 @@ erDiagram
 | `connections` | Freigabe bei einer Bank | Person, Bank, Session-ID, gültig bis, Status, letzter Abruf |
 | `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
 | `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
-| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie, `removed_at` |
+| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, `removed_at` |
 | `fetch_attempts` | Protokoll der Abrufe bei Banken und Depotanbietern, schützt vor Tageslimits und wiederholten Fehlanmeldungen | Bankfreigabe oder Depot, Zeitpunkt, Auslöser, Ergebnis (auch „wartet auf Freigabe“) |
-| `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
-| `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
+| `categories` | Kategorie | Name (eindeutig ohne Groß- und Kleinschreibung) |
+| `category_decisions` | Selbst gewählte Kategorie | Umsatz, Kategorie, Zeitpunkt |
 | `portfolios` | Depot | Name, Anbieter, Währung |
 | `securities` | Wertpapier oder Kryptowert | Kennung (ISIN, bei Kryptowerten das Symbol), Name, Anlageklasse, Währung |
 | `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
@@ -233,7 +242,7 @@ erDiagram
 - **Änderungen** am Datenmodell sind neue SQL-Skripte in `src/FinanceBuddy.Banking/Schema`. Die Anwendung führt fehlende Skripte beim Öffnen der Datenbank aus.
 - **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
 - **Ersetzte Umsätze:** Manche Banken ersetzen eine Kartenautorisierung später durch die endgültige Buchung. Der alte Umsatz bekommt dann `removed_at` und zählt nicht mehr mit, bleibt aber nachvollziehbar.
-- **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
+- **Kategorien:** Gespeichert werden nur selbst gewählte Kategorien. Gelernte entstehen bei jedem Laden neu und überschreiben nie eine selbst gewählte.
 - **Umbuchungen** zwischen Konten des Haushalts zählen, auch von einer Person zur anderen, weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
 - **Positionen** ergeben sich aus den Depotbuchungen. `holdings` dient zur Kontrolle und springt ein, wenn ein Anbieter keine vollständigen Buchungen liefert.
 - **Vermögensverlauf:** `net_worth_items` lässt sich aus Salden, Buchungen und Kursen neu berechnen. An Tagen ohne Abruf gilt der letzte bekannte Wert. Kredite zählen negativ.

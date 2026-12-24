@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -39,6 +40,7 @@ public sealed class WebPageTests : IDisposable
     [InlineData("/umsaetze")]
     [InlineData("/auswertung")]
     [InlineData("/einstellungen/verbindungen")]
+    [InlineData("/einstellungen/kategorien")]
     [InlineData("/einstellungen/darstellung")]
     public async Task Jede_Seite_erscheint_auch_ohne_Konto(string path) =>
         Assert.Contains("<h1", await ReadAsync(path));
@@ -105,6 +107,9 @@ public sealed class WebPageTests : IDisposable
 
     [Theory]
     [InlineData("/umsaetze?von=heute&bis=99&ab=x&max=-1&konto=abc&art=fremd&sort=x&anzahl=-5&umsatz=999&zeitraum=nie&person=Fremd&waehrung=XXX")]
+    [InlineData("/umsaetze?kategorie=xyz")]
+    [InlineData("/einstellungen/kategorien?id=xyz")]
+    [InlineData("/auswertung?nach=xyz")]
     [InlineData("/auswertung?monate=-3&konto=abc&art=fremd")]
     [InlineData("/auswertung?monate=999999999")]
     public async Task Unsinnige_Angaben_in_der_Adresse_stoeren_nicht(string path)
@@ -117,6 +122,50 @@ public sealed class WebPageTests : IDisposable
     [Fact]
     public async Task Text_der_Suche_wird_nicht_als_HTML_ausgegeben() =>
         Assert.DoesNotContain("<script>alert", await _browser.GetStringAsync("/umsaetze?q=<script>alert(1)</script>"));
+
+    private Task<HttpResponseMessage> PostAsync(string path, params (string Name, string Value)[] fields)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Name, f.Value))),
+        };
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        return _browser.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Kategorie_am_Umsatz_waehlen_ordnet_die_aehnlichen_zu()
+    {
+        await ConnectAsync("Anna");
+        var list = await ReadAsync("/umsaetze?q=supermarkt&zeitraum=alles");
+        var id = Regex.Match(list, @"umsatz=(\d+)").Groups[1].Value;
+        var category = Regex.Match(list, @"value=""(\d+)""[^>]*>Lebensmittel<").Groups[1].Value;
+
+        var page = WebUtility.HtmlDecode(await (await PostAsync(
+            $"/umsaetze?q=supermarkt&umsatz={id}", ("_handler", "kategorie"), ("CategoryId", category))).Content.ReadAsStringAsync());
+
+        Assert.Matches(@"Selbst gewählt, gilt auch für \d+ ähnliche Umsätze\.", page);
+        Assert.Contains("automatisch", page);
+        Assert.Contains("0 Umsätze", await ReadAsync("/umsaetze?q=supermarkt&zeitraum=alles&kategorie=ohne"));
+        Assert.Contains("0 Umsätze", await ReadAsync($"/umsaetze?q=drogerie&zeitraum=alles&kategorie={category}"));
+        Assert.Contains($"kategorie={category}", await ReadAsync("/auswertung?nach=kategorie"));
+    }
+
+    [Fact]
+    public async Task Kategorien_lassen_sich_anlegen_umbenennen_und_loeschen()
+    {
+        const string page = "/einstellungen/kategorien";
+        Assert.Contains(">Garten<", await ReadPostAsync(page, ("_handler", "anlegen"), ("Name", " Garten ")));
+        Assert.Contains("gibt es schon", await ReadPostAsync(page, ("_handler", "anlegen"), ("Name", "garten")));
+        Assert.Contains("darf nicht leer", await ReadPostAsync(page, ("_handler", "anlegen"), ("Name", " ")));
+
+        var id = Regex.Match(await ReadAsync(page), @"id=(\d+)"">Garten<").Groups[1].Value;
+        Assert.Contains(">Balkon<", await ReadPostAsync($"{page}?id={id}", ("_handler", "bearbeiten"), ("Action", "umbenennen"), ("Name", "Balkon")));
+        Assert.DoesNotContain(">Balkon<", await ReadPostAsync($"{page}?id={id}", ("_handler", "bearbeiten"), ("Action", "loeschen"), ("Name", "Balkon")));
+
+        async Task<string> ReadPostAsync(string path, params (string, string)[] fields) =>
+            WebUtility.HtmlDecode(await (await PostAsync(path, fields)).Content.ReadAsStringAsync());
+    }
 
     [Theory]
     [InlineData("/gibt-es-nicht")]

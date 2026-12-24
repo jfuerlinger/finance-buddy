@@ -1,3 +1,5 @@
+using FinanceBuddy.Banking.Categories;
+
 namespace FinanceBuddy.Banking.Analysis;
 
 public enum EntryKind
@@ -10,7 +12,9 @@ public enum EntryKind
 }
 
 /// <summary>Umsatz samt Konto und Einordnung.</summary>
-public sealed record Entry(long Id, StoredAccount Account, StoredTransaction Transaction, bool IsTransfer)
+/// <param name="Category">Leer bei Umbuchungen und solange kein ähnlicher Umsatz eine Kategorie hat.</param>
+public sealed record Entry(
+    long Id, StoredAccount Account, StoredTransaction Transaction, bool IsTransfer, AssignedCategory? Category = null)
 {
     public bool IsBooked => Transaction.Status == BankingStore.Booked;
 
@@ -39,16 +43,20 @@ public sealed class Household
     // Arten: https://enablebanking.com/docs/api/reference/#balancestatus
     private static readonly string[] BalancePreference = ["ITBD", "CLBD", "XPCD", "ITAV", "CLAV"];
 
-    private Household(IReadOnlyList<AccountBalance> accounts, IReadOnlyList<Entry> entries)
+    private Household(IReadOnlyList<AccountBalance> accounts, IReadOnlyList<Entry> entries, IReadOnlyList<Category> categories)
     {
         Accounts = accounts;
         Entries = entries;
+        Categories = categories;
     }
 
     public IReadOnlyList<AccountBalance> Accounts { get; }
 
     /// <summary>Vorgemerkte zuerst, dann die neuesten.</summary>
     public IReadOnlyList<Entry> Entries { get; }
+
+    /// <summary>Alle Kategorien des Haushalts nach Namen.</summary>
+    public IReadOnlyList<Category> Categories { get; }
 
     /// <summary>Währungen der Konten und Umsätze, Euro zuerst. Beträge verschiedener Währungen werden nie addiert.</summary>
     public IReadOnlyList<string> Currencies =>
@@ -64,15 +72,31 @@ public sealed class Household
             .Where(a => person is null || a.Owners.Any(owner => BankingStore.SameName(owner, person)))
             .ToDictionary(a => a.Id);
 
-        var entries = store.GetAllTransactions()
+        // Gelernt wird vom ganzen Haushalt, damit eine Kategorie in jeder Ansicht gleich ist.
+        var transactions = store.GetAllTransactions();
+        var categories = store.GetCategories();
+        var byId = categories.ToDictionary(c => c.Id);
+        var decisions = store.GetCategoryDecisions();
+        var chosen = decisions.ToDictionary(d => d.TransactionId, d => new AssignedCategory(byId[d.CategoryId]));
+        var learner = new CategoryLearner(decisions, transactions.Select(t => t.Transaction));
+
+        var entries = transactions
             .Where(t => visible.ContainsKey(t.AccountId))
-            .Select(t => new Entry(t.Id, visible[t.AccountId], t.Transaction,
-                Normalize(t.Transaction.CounterpartyAccount) is { } other && ownIbans.Contains(other)))
+            .Select(t =>
+            {
+                var isTransfer = Normalize(t.Transaction.CounterpartyAccount) is { } other && ownIbans.Contains(other);
+                return new Entry(t.Id, visible[t.AccountId], t.Transaction, isTransfer,
+                    isTransfer ? null : chosen.GetValueOrDefault(t.Id) ?? Learned(t.Transaction));
+            })
             .OrderBy(e => e.IsBooked).ThenByDescending(e => e.Date).ThenByDescending(e => e.Id);
 
         return new Household(
             [.. visible.Values.Select(a => new AccountBalance(a, ChooseBalance(store.GetLatestBalances(a.Id), a.Currency)))],
-            [.. entries]);
+            [.. entries],
+            categories);
+
+        AssignedCategory? Learned(StoredTransaction transaction) =>
+            learner.Suggest(transaction) is { } example ? new AssignedCategory(byId[example.CategoryId], example) : null;
     }
 
     private static StoredBalance? ChooseBalance(IReadOnlyList<StoredBalance> balances, string currency) => balances

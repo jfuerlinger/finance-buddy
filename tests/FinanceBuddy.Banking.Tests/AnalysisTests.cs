@@ -1,4 +1,5 @@
 using FinanceBuddy.Banking.Analysis;
+using FinanceBuddy.Banking.Categories;
 
 namespace FinanceBuddy.Banking.Tests;
 
@@ -64,9 +65,36 @@ public sealed class AnalysisTests
 
         var partners = Statistics.ByPartner(entries, Months, "EUR", EntryKind.Expense);
 
-        Assert.Equal([("SUPERMARKT", 2, -7000L), ("Bäcker", 1, -1000L)], partners.Select(p => (p.Partner, p.Count, p.SumMinor)));
+        Assert.Equal([("SUPERMARKT", 2, -7000L), ("Bäcker", 1, -1000L)], partners.Select(p => (p.Name, p.Count, p.SumMinor)));
         Assert.Equal(-3000, partners[0].ByMonth[November]);
         Assert.Equal(-4000, partners[0].ByMonth[December]);
+    }
+
+    [Fact]
+    public void Kategorien_mit_eigener_Zeile_fuer_den_Rest()
+    {
+        var food = new AssignedCategory(new Category(1, "Lebensmittel"));
+        Entry[] entries =
+        [
+            Item(-1000, "2026-12-01", "Bäcker") with { Category = food },
+            Item(-3000, "2026-11-02") with { Category = food },
+            Item(-500, "2026-12-02", "Kino"),
+        ];
+
+        var categories = Statistics.ByCategory(entries, Months, "EUR", EntryKind.Expense, "Ohne Kategorie");
+
+        Assert.Equal([("Lebensmittel", 2, -4000L), ("Ohne Kategorie", 1, -500L)], categories.Select(c => (c.Name, c.Count, c.SumMinor)));
+    }
+
+    [Fact]
+    public void Filter_nach_Kategorie()
+    {
+        var food = Item(-1000, "2026-12-01") with { Category = new AssignedCategory(new Category(1, "Lebensmittel")) };
+        var open = Item(-1000, "2026-12-01");
+        var transfer = Item(-1000, "2026-12-01", transfer: true);
+
+        Assert.Equal([food], new[] { food, open, transfer }.Where(new EntryFilter(CategoryId: 1).Matches));
+        Assert.Equal([open], new[] { food, open, transfer }.Where(new EntryFilter(Uncategorized: true).Matches));
     }
 
     [Fact]

@@ -9,7 +9,8 @@ public sealed record MonthTotal(DateOnly Month, long IncomeMinor, long ExpenseMi
     public decimal? SavingsRate => IncomeMinor > 0 ? (decimal)NetMinor / IncomeMinor : null;
 }
 
-public sealed record PartnerTotal(string Partner, int Count, long SumMinor, IReadOnlyDictionary<DateOnly, long> ByMonth);
+/// <param name="Name">Gegenseite oder Kategorie.</param>
+public sealed record GroupTotal(string Name, int Count, long SumMinor, IReadOnlyDictionary<DateOnly, long> ByMonth);
 
 public sealed record BalancePoint(DateOnly Day, long AmountMinor);
 
@@ -32,15 +33,25 @@ public static class Statistics
     }
 
     /// <summary>Summen je Gegenseite in den angegebenen Monaten, die größten zuerst.</summary>
-    public static IReadOnlyList<PartnerTotal> ByPartner(
+    public static IReadOnlyList<GroupTotal> ByPartner(
         IEnumerable<Entry> entries, IReadOnlyList<DateOnly> months, string currency, EntryKind kind) =>
+        ByGroup(entries, months, currency, kind, e => e.Partner);
+
+    /// <summary>Summen je Kategorie in den angegebenen Monaten, die größten zuerst.</summary>
+    /// <param name="uncategorized">Name der Zeile für Umsätze ohne Kategorie.</param>
+    public static IReadOnlyList<GroupTotal> ByCategory(
+        IEnumerable<Entry> entries, IReadOnlyList<DateOnly> months, string currency, EntryKind kind, string uncategorized) =>
+        ByGroup(entries, months, currency, kind, e => e.Category?.Category.Name ?? uncategorized);
+
+    private static IReadOnlyList<GroupTotal> ByGroup(
+        IEnumerable<Entry> entries, IReadOnlyList<DateOnly> months, string currency, EntryKind kind, Func<Entry, string> name) =>
         [.. Counted(entries, currency)
             .Where(e => e.Kind == kind && months.Contains(MonthOf(e.Date!.Value)))
-            .GroupBy(e => e.Partner, StringComparer.OrdinalIgnoreCase)
-            .Select(group => new PartnerTotal(
+            .GroupBy(name, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new GroupTotal(
                 group.Key, group.Count(), group.Sum(e => e.AmountMinor),
                 group.GroupBy(e => MonthOf(e.Date!.Value)).ToDictionary(m => m.Key, m => m.Sum(e => e.AmountMinor))))
-            .OrderByDescending(p => Math.Abs(p.SumMinor)).ThenBy(p => p.Partner, StringComparer.OrdinalIgnoreCase)];
+            .OrderByDescending(p => Math.Abs(p.SumMinor)).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
     /// Saldo am Ende jedes Tages, aus dem letzten Saldo und den Umsätzen zurückgerechnet. Beginnt erst dort, wo für jedes Konto
