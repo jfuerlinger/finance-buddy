@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\FinanceBuddy.Banking\FinanceBuddy.Banking.csproj" />
+  </ItemGroup>
+
+</Project>

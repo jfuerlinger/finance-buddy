@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FinanceBuddy.AppHost/FinanceBuddy.AppHost.csproj" />
+    <Project Path="src/FinanceBuddy.Banking/FinanceBuddy.Banking.csproj" />
+    <Project Path="src/FinanceBuddy.Web/FinanceBuddy.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FinanceBuddy.Banking.Tests/FinanceBuddy.Banking.Tests.csproj" />
+  </Folder>
+</Solution>
