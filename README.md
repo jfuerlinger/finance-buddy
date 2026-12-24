@@ -91,6 +91,8 @@ Der [Restricted Mode](https://enablebanking.com/docs/api/linked-accounts/) ist f
 1. **Konto verknüpfen:** Im Control Panel eine Production-Anwendung anlegen und jedes Konto über „Activate by linking accounts“ freischalten. Nicht verknüpfte Konten liefert die API nicht.
 2. **Zugriff autorisieren:** Danach startet Finance Buddy selbst die Freigabe bei der Bank.
 
+Die Schritte im Detail beschreibt `docs/enable-banking.md`, das mit dem ersten Kontenabruf dazukommt.
+
 ```mermaid
 sequenceDiagram
     actor Nutzer
@@ -178,7 +180,7 @@ erDiagram
 | `connections` | Freigabe bei einer Bank | Bank, Session-ID, gültig bis, Status, letzter Abruf |
 | `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
 | `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
-| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie |
+| `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, Kategorie, Herkunft der Kategorie, `removed_at` |
 | `fetch_attempts` | Protokoll der Abrufe bei Banken und Depotanbietern, schützt vor Tageslimits und wiederholten Fehlanmeldungen | Bankfreigabe oder Depot, Zeitpunkt, Auslöser, Ergebnis (auch „wartet auf Freigabe“) |
 | `categories` | Kategorie mit optionaler Oberkategorie | Name, Art (Einnahme, Ausgabe, Umbuchung) |
 | `category_rules` | Regel zur Zuordnung | Reihenfolge, Feld, Suchtext, Kategorie |
@@ -194,6 +196,7 @@ erDiagram
 - **Beträge** stehen als Ganzzahl in der kleinsten Währungseinheit (bei EUR in Cent), dazu immer die Währung. Stückzahlen und Kurse haben mehr Nachkommastellen und werden als Dezimaltext gespeichert.
 - **Zeitpunkte** stehen in UTC, Buchungstage als reines Datum.
 - **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
+- **Ersetzte Umsätze:** Manche Banken ersetzen eine Kartenautorisierung später durch die endgültige Buchung. Der alte Umsatz bekommt dann `removed_at` und zählt nicht mehr mit, bleibt aber nachvollziehbar.
 - **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
 - **Umbuchungen** zwischen eigenen Konten zählen weder als Einnahme noch als Ausgabe. Sonst wäre die Sparquote falsch.
 - **Positionen** ergeben sich aus den Depotbuchungen. `holdings` dient zur Kontrolle und springt ein, wenn ein Anbieter keine vollständigen Buchungen liefert.
