@@ -129,13 +129,16 @@ Vorgaben aus der [FAQ](https://enablebanking.com/docs/faq) und der [API-Referenz
 
 #### Konten mehrerer Personen
 
-Enable Banking beschreibt den Restricted Mode für [eigene Konten](https://enablebanking.com/docs/api/linked-accounts/). Laut einer [Auswertung der Nutzungsbedingungen](https://opennetworth.ai/blog/enable-banking-personal-use/) sind Konten ausgeschlossen, die nicht der Person gehören, die sie verknüpft hat. **[Annahme]** Daraus folgt:
+Die [Nutzungsbedingungen](https://enablebanking.com/terms) (Stand 9. Jänner 2026, Abschnitt „Restriction of Use“) erlauben die kostenlose private Nutzung nur mit Konten, die der Person gehören, die sie im Control Panel verknüpft hat. Geschäftskonten sind ausgeschlossen. Daraus folgt:
 
 - **Jede Person hat eine eigene Anwendung** bei Enable Banking, mit eigenem Zugang, eigener Application ID und eigenem Schlüssel. Sie verknüpft nur ihre eigenen Konten und gibt sie selbst bei ihrer Bank frei.
 - **Finance Buddy verwaltet mehrere Anwendungen** und wählt je Freigabe die passende. Beim Verbinden einer Bank wird deshalb zuerst die Person gewählt.
 - **Gemeinschaftskonten zählen nur einmal.** Der `identification_hash` ist laut [API-Referenz](https://enablebanking.com/docs/api/reference/) auch bei verschiedenen Personen gleich. Es genügt, wenn eine Person das Konto verbindet. Verbinden es beide, bleibt es ein Konto mit zwei Personen. Abgerufen wird nur über eine Freigabe.
 
-Ob die Bedingungen Gemeinschaftskonten und den geplanten täglichen Abruf abdecken, ist im [Original](https://enablebanking.com/terms) noch zu prüfen.
+Zwei Punkte lassen die Bedingungen offen. Vor dem Anschluss weiterer Personen sollten sie mit Enable Banking geklärt werden:
+
+- **Gemeinsamer Betrieb:** Der Zugang zur API darf Dritten nicht überlassen werden. Unklar ist, ob das auch gilt, wenn Finance Buddy die Schlüssel mehrerer Haushaltsmitglieder verwendet.
+- **Täglicher Abruf:** Die Bedingungen untersagen den Zugriff durch „automated devices or mechanisms“. Die [FAQ](https://enablebanking.com/docs/faq) beschreibt Hintergrundabrufe dagegen als vorgesehen.
 
 Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen Ländern. Jede Bank hat eine eigene Freigabe mit eigenem Ablaufdatum. Alle österreichischen Banken arbeiten laut [Länderseite](https://enablebanking.com/docs/markets/at/) mit einer Weiterleitung zur Bank. Welche Kontoarten eine Bank tatsächlich liefert, zeigt erst der Test mit dem echten Konto.
 
@@ -254,7 +257,7 @@ So braucht GitHub keinen Zugang zum Heimnetz. `aspire deploy` ist für diesen We
 |---|---|---|
 | Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping, sonst CSV-Datei | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
 | Woher kommen die Kurse? | Ein Anbieter mit Tageskursen | Kosten, Abdeckung |
-| Decken die Nutzungsbedingungen von Enable Banking Gemeinschaftskonten und täglichen Abruf ab? | Ja, mit einer eigenen Anwendung je Person | Verknüpfung, Abrufplan |
+| Erlaubt Enable Banking den gemeinsamen Betrieb mit den Schlüsseln mehrerer Personen und den täglichen Abruf? | Ja, mit einer eigenen Anwendung je Person | Verknüpfung, Abrufplan |
 
 ## Lizenz
 
