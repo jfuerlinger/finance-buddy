@@ -14,20 +14,26 @@ dotnet dev-certs https --trust
 dotnet run --project src/FinanceBuddy.AppHost
 ```
 
-Danach <https://localhost:7443/connect?bank=Demobank&country=AT> öffnen. Die Demobank gibt sofort frei, und der erste Abruf läuft.
+Danach <https://localhost:7443/connect?person=Anna&bank=Demobank&country=AT> öffnen. Die Demobank gibt sofort frei, und der erste Abruf läuft.
+Mit `person=Ben` kommt die zweite Person des erfundenen Haushalts dazu, das Gemeinschaftskonto erscheint trotzdem nur einmal.
 
 | Adresse | Zweck |
 | --- | --- |
 | `GET /banks?country=DE` | Banken, die Enable Banking in diesem Land kennt |
-| `GET /connect?bank=…&country=…` | Freigabe bei der Bank starten |
+| `GET /people` | Eingerichtete Personen |
+| `GET /connect?person=…&bank=…&country=…` | Freigabe bei der Bank starten, `person` darf bei nur einer Person fehlen |
 | `GET /callback` | Rückleitung der Bank, ruft danach sofort ab |
 | `POST /sync` | Alle Konten abrufen, auch als „Jetzt abrufen“ im Aspire-Dashboard |
-| `GET /accounts` | Konten mit Saldo und Ablauf der Freigabe |
+| `GET /accounts` | Konten mit Personen, Saldo und Ablauf der Freigabe, mit `?person=…` gefiltert |
 | `GET /accounts/{id}/transactions` | Gespeicherte Umsätze |
 
 Die Demobank nutzt `demo.db`, echte Daten kommen in `finance-buddy.db`.
 
 ## 2. Anwendung bei Enable Banking anlegen
+
+Jede Person im Haushalt macht die Schritte 2 und 3 selbst, mit eigenem Zugang und nur für eigene Konten. So verlangen es die
+[Nutzungsbedingungen](https://enablebanking.com/terms) im Restricted Mode. Offen ist, ob der gemeinsame Betrieb mit den Schlüsseln
+mehrerer Personen erlaubt ist. Das vor dem Anschluss der zweiten Person mit Enable Banking klären.
 
 1. Auf [enablebanking.com](https://enablebanking.com/) anmelden, das Control Panel öffnen ([Beschreibung](https://enablebanking.com/docs/api/control-panel/)) und eine neue Anwendung anlegen.
 2. Als Umgebung **Production** wählen, nicht Sandbox.
@@ -38,8 +44,8 @@ Die Demobank nutzt `demo.db`, echte Daten kommen in `finance-buddy.db`.
 
 ```shell
 mkdir -p -m 700 ~/.finance-buddy
-mv ~/Downloads/<Application ID>.pem ~/.finance-buddy/private-key.pem
-chmod 600 ~/.finance-buddy/private-key.pem
+mv ~/Downloads/<Application ID>.pem ~/.finance-buddy/
+chmod 600 ~/.finance-buddy/<Application ID>.pem
 ```
 
 ## 3. Eigenes Konto freischalten (Restricted Mode)
@@ -54,13 +60,33 @@ Diese Freischaltung ersetzt die Freigabe in Schritt 4 nicht. Beide sind nötig.
 
 ```shell
 dotnet user-secrets set "EnableBanking:UseDemoBank" "false" --project src/FinanceBuddy.AppHost
-dotnet user-secrets set "Parameters:enable-banking-application-id" "<Application ID>" --project src/FinanceBuddy.AppHost
+dotnet user-secrets set "EnableBanking:People:0:Name" "<Name>" --project src/FinanceBuddy.AppHost
+dotnet user-secrets set "EnableBanking:People:0:ApplicationId" "<Application ID>" --project src/FinanceBuddy.AppHost
 dotnet run --project src/FinanceBuddy.AppHost
 ```
 
+Jede weitere Person bekommt die nächste Nummer, also `EnableBanking:People:1:Name` und so weiter. Liegt ein Schlüssel woanders,
+hilft `EnableBanking:People:<Nummer>:PrivateKeyPath`.
+
 1. Unter <https://localhost:7443/banks?country=DE> und <https://localhost:7443/banks?country=AT> nachsehen, wo die N26 geführt wird.
-2. <https://localhost:7443/connect?bank=N26&country=DE> öffnen, bei Bedarf mit `country=AT`, und in der N26-App bestätigen.
+2. <https://localhost:7443/connect?person=NAME&bank=N26&country=DE> mit dem eigenen Namen öffnen, bei Bedarf mit `country=AT`, und in der N26-App bestätigen.
 3. Nach der Rückleitung läuft der erste Abruf sofort. Schlägt er fehl, gleich „Jetzt abrufen“ wählen.
+
+### Bisher nur eine Person eingerichtet?
+
+Die alte Einstellung läuft weiter, die Person heißt dann „Person 1“. Für den Haushalt so umstellen:
+
+1. Den Schlüssel umbenennen: `mv ~/.finance-buddy/private-key.pem ~/.finance-buddy/<Application ID>.pem`
+2. Sich selbst als Nummer 0 eintragen, mit derselben Application ID wie bisher. **Die Nummer 0 bekommt alle schon gespeicherten Konten.**
+3. Weitere Personen ab Nummer 1 eintragen und neu starten.
+
+Eine neue Freigabe ist dafür nicht nötig. Vor dem Umbau legt Finance Buddy die Sicherung `finance-buddy.vor-version-1.db` an.
+Sie enthält echte Kontodaten und darf gelöscht werden, sobald alles stimmt.
+
+### Gemeinschaftskonten
+
+Es genügt, wenn eine Person das Konto verknüpft. Verknüpfen es beide, bleibt es ein Konto mit zwei Personen, abgerufen wird über die
+zuletzt erteilte Freigabe.
 
 ## Grenzen
 

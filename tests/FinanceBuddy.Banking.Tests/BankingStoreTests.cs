@@ -7,7 +7,11 @@ public sealed class BankingStoreTests : IDisposable
     private readonly TempFolder _folder = new();
     private readonly BankingStore _store;
 
-    public BankingStoreTests() => _store = new BankingStore(_folder.File("test.db"));
+    public BankingStoreTests()
+    {
+        _store = new BankingStore(_folder.File("test.db"));
+        _store.SavePeople([Sample.Anna, Sample.Ben]);
+    }
 
     public void Dispose()
     {
@@ -15,9 +19,9 @@ public sealed class BankingStoreTests : IDisposable
         _folder.Dispose();
     }
 
-    private StoredAccount LinkAccount(string uid = "uid-1", string sessionId = "session-1", string state = "state-1")
+    private StoredAccount LinkAccount(string uid = "uid-1", string sessionId = "session-1", string state = "state-1", string person = "app-anna")
     {
-        _store.SavePendingAuthorization(new PendingAuthorization(state, new Aspsp("Testbank", "AT")));
+        _store.SavePendingAuthorization(new PendingAuthorization(state, new Aspsp("Testbank", "AT"), person));
         _store.SaveSession(Sample.Session(uid, sessionId), state);
         return Assert.Single(_store.GetAccounts());
     }
@@ -33,6 +37,42 @@ public sealed class BankingStoreTests : IDisposable
 
         Assert.Equal(first.Id, second.Id);
         Assert.Equal("uid-2", second.Uid);
+    }
+
+    [Fact]
+    public void Gemeinschaftskonto_bleibt_ein_Konto_mit_zwei_Personen()
+    {
+        var account = LinkAccount();
+        Save(account, null, Sample.Booked("10.00", "2026-12-01", "R1"));
+
+        var joint = LinkAccount("uid-ben", "session-2", "state-2", "app-ben");
+
+        Assert.Equal(account.Id, joint.Id);
+        Assert.Equal(["Anna", "Ben"], joint.Owners);
+        Assert.Equal(("uid-ben", "app-ben"), (joint.Uid, joint.ApplicationId));
+        Assert.Single(_store.GetTransactions(joint.Id));
+    }
+
+    [Fact]
+    public void Umbenannte_Person_behaelt_ihre_Konten()
+    {
+        LinkAccount();
+
+        _store.SavePeople([Sample.Anna with { Name = "Anna Maria" }, Sample.Ben]);
+
+        Assert.Equal(["Anna Maria"], Assert.Single(_store.GetAccounts()).Owners);
+    }
+
+    [Fact]
+    public void Neue_Anwendung_derselben_Person_behaelt_ihre_Konten()
+    {
+        LinkAccount();
+
+        _store.SavePeople([Sample.Anna with { ApplicationId = "app-neu" }, Sample.Ben]);
+
+        var account = Assert.Single(_store.GetAccounts());
+        Assert.Equal("app-neu", account.ApplicationId);
+        Assert.Equal(["Anna"], account.Owners);
     }
 
     [Fact]
@@ -207,26 +247,52 @@ public sealed class BankingStoreTests : IDisposable
     public void Datenbank_der_ersten_Version_wird_ohne_Datenverlust_erweitert()
     {
         var path = _folder.File("alt.db");
-        using (var old = new SqliteConnection($"Data Source={path};Pooling=False"))
-        {
-            old.Open();
-            using var command = old.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE transactions (
-                    id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, dedupe_key TEXT NOT NULL, status TEXT NOT NULL,
-                    booking_date TEXT, value_date TEXT, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL,
-                    counterparty TEXT, description TEXT, removed_at TEXT, UNIQUE (account_id, dedupe_key));
-                INSERT INTO transactions (account_id, dedupe_key, status, amount_minor, currency, counterparty)
-                VALUES (1, 'ref:R1|-1000EUR', 'BOOK', -1000, 'EUR', 'Supermarkt');
-                """;
-            command.ExecuteNonQuery();
-        }
+        RunSql(path, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "schema-v0.sql")) + """
+            INSERT INTO connections VALUES (1, 's', 'Testbank', 'AT', 'session-1', '2027-06-22T10:00:00Z');
+            INSERT INTO accounts VALUES (1, 'hash-1', 'uid-1', 1, 'Girokonto', NULL, 'EUR', '2026-12-24T10:00:00Z');
+            INSERT INTO balances VALUES (1, 'CLAV', 'EUR', '2026-12-24T10:00:00Z', 5000, NULL);
+            INSERT INTO transactions (account_id, dedupe_key, status, booking_date, amount_minor, currency, counterparty)
+            VALUES (1, 'ref:R1|-1000EUR', 'BOOK', '2026-12-01', -1000, 'EUR', 'Supermarkt');
+            """);
+
+        using (var first = new BankingStore(path)) first.SavePeople([Sample.Anna, Sample.Ben]);
+        using var store = new BankingStore(path); // Ein zweiter Start darf nichts mehr ändern.
+        store.SavePeople([Sample.Ben, Sample.Anna]);
+
+        var account = Assert.Single(store.GetAccounts());
+        Assert.Equal(["Anna"], account.Owners);
+        Assert.Equal(("app-anna", "uid-1"), (account.ApplicationId, account.Uid));
+        Assert.Equal(5000, Assert.Single(store.GetLatestBalances(1)).AmountMinor);
+        Assert.Equal("Supermarkt", Assert.Single(store.GetTransactions(1)).Counterparty);
+        Assert.Equal(0, store.SaveFetch(1, Sample.Now, null, [], [Sample.Booked("10.00", "2026-12-01", "R1")]));
+    }
+
+    [Fact]
+    public void Vor_dem_Erweitern_entsteht_eine_Sicherung()
+    {
+        var path = _folder.File("alt.db");
+        RunSql(path, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "schema-v0.sql"))
+            + "INSERT INTO connections VALUES (7, 's', 'Testbank', 'AT', NULL, NULL);");
 
         using (new BankingStore(path)) { }
-        using var store = new BankingStore(path); // Ein zweiter Start darf nichts mehr ändern.
 
-        var kept = Assert.Single(store.GetTransactions(1));
-        Assert.Equal(("Supermarkt", null), (kept.Counterparty, kept.CounterpartyAccount));
+        var backup = _folder.File("alt.vor-version-1.db");
+        Assert.Equal(7, RunSql(backup, "SELECT id FROM connections"));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(backup));
+    }
+
+    [Fact]
+    public void Neue_Datenbank_braucht_keine_Sicherung() =>
+        Assert.Equal(["test.db"], Directory.GetFiles(_folder.Path).Select(Path.GetFileName));
+
+    private static long? RunSql(string path, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar() as long?;
     }
 
     [Fact]

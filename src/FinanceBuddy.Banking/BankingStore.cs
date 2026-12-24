@@ -5,11 +5,14 @@ using Microsoft.Data.Sqlite;
 
 namespace FinanceBuddy.Banking;
 
-public sealed record PendingAuthorization(string State, Aspsp Bank);
+/// <summary>Person im Haushalt mit ihrer eigenen Anwendung bei Enable Banking.</summary>
+public sealed record PersonSettings(string Name, string ApplicationId);
+
+public sealed record PendingAuthorization(string State, Aspsp Bank, string ApplicationId);
 
 public sealed record StoredAccount(
     long Id, string Uid, string BankName, string? Name, string? Iban, string Currency,
-    DateTimeOffset ValidUntil, DateTimeOffset? LastSyncedAt);
+    DateTimeOffset ValidUntil, DateTimeOffset? LastSyncedAt, string? ApplicationId, IReadOnlyList<string> Owners);
 
 public sealed record StoredBalance(string Type, long AmountMinor, string Currency, DateTimeOffset FetchedAt);
 
@@ -22,6 +25,9 @@ public sealed record StoredTransaction(
 public sealed class BankingStore : IDisposable
 {
     private const string Booked = "BOOK";
+
+    // Bei jeder Änderung an Schema.sql, die bestehende Datenbanken betrifft, um eins erhöhen.
+    private const int SchemaVersion = 1;
     private readonly string _connectionString;
 
     public BankingStore(string path)
@@ -29,24 +35,79 @@ public sealed class BankingStore : IDisposable
         CreatePrivateFile(path);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true }.ToString();
         using var connection = Open();
-        using var schema = new StreamReader(typeof(BankingStore).Assembly.GetManifestResourceStream("Schema.sql")!);
-        Execute(connection, schema.ReadToEnd());
-        AddMissingColumns(connection);
+        Migrate(connection, path);
+    }
+
+    /// <summary>
+    /// Übernimmt die eingerichteten Personen. Erkannt werden sie an ihrer Anwendung, sonst am Namen, damit Umbenennen
+    /// und eine neu angelegte Anwendung die Zuordnung der Konten nicht verlieren.
+    /// </summary>
+    public void SavePeople(IReadOnlyList<PersonSettings> people)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+
+        var ids = new List<long>();
+        foreach (var person in people)
+        {
+            var known = Query(connection, "SELECT id, name, application_id FROM people",
+                row => (Id: row.GetInt64(0), Name: row.GetString(1), ApplicationId: row.GetString(2)));
+            var match = known.Where(p => p.ApplicationId == person.ApplicationId)
+                .Concat(known.Where(p => SameName(p.Name, person.Name) && people.All(other => other.ApplicationId != p.ApplicationId)))
+                .Select(p => (long?)p.Id).FirstOrDefault();
+
+            if (match is null)
+                Execute(connection, "INSERT INTO people (name, application_id) VALUES ($name, $application)",
+                    ("$name", person.Name), ("$application", person.ApplicationId));
+            else
+                Execute(connection, "UPDATE people SET name = $name, application_id = $application WHERE id = $id",
+                    ("$name", person.Name), ("$application", person.ApplicationId), ("$id", match));
+            ids.Add(match ?? Query(connection, "SELECT last_insert_rowid()", row => row.GetInt64(0)).Single());
+        }
+
+        // Freigaben aus der Zeit vor den Personen gehören der zuerst eingerichteten Person.
+        if (ids.Count > 0)
+        {
+            Execute(connection, """
+                INSERT OR IGNORE INTO account_owners (account_id, person_id)
+                SELECT a.id, $person FROM accounts a JOIN connections c ON c.id = a.connection_id WHERE c.person_id IS NULL
+                """, ("$person", ids[0]));
+            Execute(connection, "UPDATE connections SET person_id = $person WHERE person_id IS NULL", ("$person", ids[0]));
+        }
+
+        transaction.Commit();
+    }
+
+    /// <summary>Namen gelten unabhängig von Groß- und Kleinschreibung als gleich.</summary>
+    public static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public IReadOnlyList<PersonSettings> GetPeople()
+    {
+        using var connection = Open();
+        return Query(connection, "SELECT name, application_id FROM people ORDER BY id",
+            row => new PersonSettings(row.GetString(0), row.GetString(1)));
     }
 
     public void SavePendingAuthorization(PendingAuthorization pending)
     {
         using var connection = Open();
-        Execute(connection, "INSERT INTO connections (state, bank_name, country) VALUES ($state, $bank, $country)",
-            ("$state", pending.State), ("$bank", pending.Bank.Name), ("$country", pending.Bank.Country));
+        Execute(connection, """
+            INSERT INTO connections (state, bank_name, country, person_id)
+            VALUES ($state, $bank, $country, (SELECT id FROM people WHERE application_id = $application))
+            """,
+            ("$application", pending.ApplicationId), ("$state", pending.State), ("$bank", pending.Bank.Name), ("$country", pending.Bank.Country));
     }
 
     public PendingAuthorization? FindPendingAuthorization(string state)
     {
         using var connection = Open();
         return Query(connection,
-            "SELECT state, bank_name, country FROM connections WHERE state = $state AND session_id IS NULL",
-            row => new PendingAuthorization(row.GetString(0), new Aspsp(row.GetString(1), row.GetString(2))),
+            """
+            SELECT c.state, c.bank_name, c.country, p.application_id
+            FROM connections c JOIN people p ON p.id = c.person_id
+            WHERE c.state = $state AND c.session_id IS NULL
+            """,
+            row => new PendingAuthorization(row.GetString(0), new Aspsp(row.GetString(1), row.GetString(2)), row.GetString(3)),
             ("$state", state)).SingleOrDefault();
     }
 
@@ -69,6 +130,11 @@ public sealed class BankingStore : IDisposable
                 """,
                 ("$hash", account.IdentificationHash), ("$uid", account.Uid), ("$state", state),
                 ("$name", account.Name), ("$iban", account.AccountId?.Iban), ("$currency", account.Currency));
+            Execute(connection, """
+                INSERT OR IGNORE INTO account_owners (account_id, person_id)
+                SELECT a.id, c.person_id FROM accounts a JOIN connections c ON c.id = a.connection_id
+                WHERE a.identification_hash = $hash AND c.person_id IS NOT NULL
+                """, ("$hash", account.IdentificationHash));
         }
 
         transaction.Commit();
@@ -77,14 +143,18 @@ public sealed class BankingStore : IDisposable
     public IReadOnlyList<StoredAccount> GetAccounts()
     {
         using var connection = Open();
+        var owners = Query(connection, """
+            SELECT o.account_id, p.name FROM account_owners o JOIN people p ON p.id = o.person_id ORDER BY p.id
+            """, row => (AccountId: row.GetInt64(0), Name: row.GetString(1))).ToLookup(o => o.AccountId, o => o.Name);
         return Query(connection, """
-            SELECT a.id, a.uid, c.bank_name, a.name, a.iban, a.currency, c.valid_until, a.last_synced_at
-            FROM accounts a JOIN connections c ON c.id = a.connection_id
+            SELECT a.id, a.uid, c.bank_name, a.name, a.iban, a.currency, c.valid_until, a.last_synced_at, p.application_id
+            FROM accounts a JOIN connections c ON c.id = a.connection_id LEFT JOIN people p ON p.id = c.person_id
             ORDER BY a.id
             """,
             row => new StoredAccount(
                 row.GetInt64(0), row.GetString(1), row.GetString(2), TextOrNull(row, 3), TextOrNull(row, 4), row.GetString(5),
-                Time(row.GetString(6)), TextOrNull(row, 7) is { } synced ? Time(synced) : null));
+                Time(row.GetString(6)), TextOrNull(row, 7) is { } synced ? Time(synced) : null,
+                TextOrNull(row, 8), [.. owners[row.GetInt64(0)]]));
     }
 
     public void RecordFetchAttempt(long accountId, DateTimeOffset at)
@@ -271,13 +341,37 @@ public sealed class BankingStore : IDisposable
     private static string? DescriptionOf(Transaction item) =>
         item.RemittanceInformation is { Count: > 0 } lines ? string.Join('\n', lines) : null;
 
-    /// <summary>Ergänzt Spalten, die in Datenbanken der ersten Version noch fehlen.</summary>
-    private static void AddMissingColumns(SqliteConnection connection)
+    /// <summary>Bringt die Datenbank auf den aktuellen Stand. Vorher entsteht eine Sicherung neben der Datei.</summary>
+    private static void Migrate(SqliteConnection connection, string path)
     {
-        var existing = Query(connection, "SELECT name FROM pragma_table_info('transactions')", row => row.GetString(0));
-        string[] added = ["counterparty_account", "bank_code", "reference", "merchant_category"];
-        foreach (var column in added.Except(existing))
-            Execute(connection, $"ALTER TABLE transactions ADD COLUMN {column} TEXT");
+        if (Query(connection, "PRAGMA user_version", row => row.GetInt32(0)).Single() >= SchemaVersion)
+            return;
+
+        if (Query(connection, "SELECT count(*) FROM sqlite_master", row => row.GetInt32(0)).Single() > 0)
+            BackUp(connection, Path.ChangeExtension(path, $".vor-version-{SchemaVersion}{Path.GetExtension(path)}"));
+
+        using var transaction = connection.BeginTransaction();
+        using var schema = new StreamReader(typeof(BankingStore).Assembly.GetManifestResourceStream("Schema.sql")!);
+        Execute(connection, schema.ReadToEnd());
+        AddMissingColumns(connection, "connections", "INTEGER REFERENCES people (id)", "person_id");
+        AddMissingColumns(connection, "transactions", "TEXT", "counterparty_account", "bank_code", "reference", "merchant_category");
+        Execute(connection, $"PRAGMA user_version = {SchemaVersion}");
+        transaction.Commit();
+    }
+
+    private static void BackUp(SqliteConnection connection, string path)
+    {
+        CreatePrivateFile(path);
+        using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        target.Open();
+        connection.BackupDatabase(target);
+    }
+
+    private static void AddMissingColumns(SqliteConnection connection, string table, string type, params string[] columns)
+    {
+        var existing = Query(connection, $"SELECT name FROM pragma_table_info('{table}')", row => row.GetString(0));
+        foreach (var column in columns.Except(existing))
+            Execute(connection, $"ALTER TABLE {table} ADD COLUMN {column} {type}");
     }
 
     private static void CreatePrivateFile(string path)

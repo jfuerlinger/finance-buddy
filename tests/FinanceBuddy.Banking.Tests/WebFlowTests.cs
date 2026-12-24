@@ -29,10 +29,11 @@ public sealed class WebFlowTests : IDisposable
         var browser = CreateBrowser();
 
         // Die Demobank leitet sofort zurück, wie eine Bank nach der Freigabe.
-        var linked = await browser.GetAsync("/connect?bank=Demobank&country=AT");
+        var linked = await browser.GetAsync("/connect?person=Anna&bank=Demobank&country=AT");
         Assert.Equal(HttpStatusCode.OK, linked.StatusCode);
 
-        var account = Assert.Single(JsonDocument.Parse(await browser.GetStringAsync("/accounts")).RootElement.EnumerateArray());
+        var account = (await AccountsAsync(browser))[0];
+        Assert.Equal("Anna", Assert.Single(account.GetProperty("owners").EnumerateArray()).GetString());
         Assert.Equal("Demobank", account.GetProperty("bank").GetString());
         Assert.Equal("AT611904300234573201", account.GetProperty("iban").GetString());
         Assert.NotEmpty(account.GetProperty("balances").EnumerateArray());
@@ -48,6 +49,30 @@ public sealed class WebFlowTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, sync.StatusCode);
         var after = JsonDocument.Parse(await browser.GetStringAsync($"/accounts/{id}/transactions")).RootElement.GetArrayLength();
         Assert.Equal(before, after);
+    }
+
+    private static async Task<JsonElement[]> AccountsAsync(HttpClient browser, string query = "") =>
+        [.. JsonDocument.Parse(await browser.GetStringAsync("/accounts" + query)).RootElement.EnumerateArray()];
+
+    [Fact]
+    public async Task Haushalt_sieht_alle_Konten_und_das_Gemeinschaftskonto_nur_einmal()
+    {
+        var browser = CreateBrowser();
+        await browser.GetAsync("/connect?person=Anna&bank=Demobank&country=AT");
+        await browser.GetAsync("/connect?person=Ben&bank=Demobank&country=AT");
+
+        Assert.Equal(3, (await AccountsAsync(browser)).Length);
+        Assert.Equal(2, (await AccountsAsync(browser, "?person=Ben")).Length);
+        Assert.Single(await AccountsAsync(browser), a => a.GetProperty("owners").GetArrayLength() == 2);
+        Assert.Equal(HttpStatusCode.OK, (await browser.PostAsync("/sync", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Unbekannte_Person_wird_abgelehnt()
+    {
+        var response = await CreateBrowser().GetAsync("/connect?person=Fremd&bank=Demobank&country=AT");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
@@ -71,7 +96,7 @@ public sealed class WebFlowTests : IDisposable
     public async Task Fuenfter_Abruf_am_Tag_meldet_das_Limit()
     {
         var browser = CreateBrowser();
-        await browser.GetAsync("/connect?bank=Demobank&country=AT");
+        await browser.GetAsync("/connect?person=Anna&bank=Demobank&country=AT");
         for (var i = 0; i < 3; i++) await browser.PostAsync("/sync", null);
 
         var response = await browser.PostAsync("/sync", null);

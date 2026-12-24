@@ -9,13 +9,22 @@ namespace FinanceBuddy.Banking.Demo;
 /// Spielt Enable Banking im selben Prozess nach, mit frei erfundenen Daten. So lässt sich der ganze Ablauf ohne Zugang testen.
 /// Wie bei echten Banken kommen die Umsätze in Seiten, darunter auch eine leere.
 /// </summary>
-public sealed class DemoBankHandler(TimeProvider time) : HttpMessageHandler
+public sealed class DemoBankHandler(string applicationId, TimeProvider time) : HttpMessageHandler
 {
-    private const string Uid = "00000000-0000-0000-0000-000000000001";
+    /// <summary>Erfundener Haushalt mit je einem eigenen Konto und einem gemeinsamen.</summary>
+    public static readonly IReadOnlyList<PersonSettings> People = [new("Anna", "demo-anna"), new("Ben", "demo-ben")];
+
+    private string OwnUid => $"{applicationId}-1";
+    private string JointUid => $"{applicationId}-2";
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var uri = request.RequestUri!;
+        if (new[] { OwnUid, JointUid }.Any(uid => uri.AbsolutePath == $"/accounts/{uid}/balances"))
+            return Balances();
+        if (new[] { OwnUid, JointUid }.Any(uid => uri.AbsolutePath == $"/accounts/{uid}/transactions"))
+            return Transactions(HttpUtility.ParseQueryString(uri.Query)["continuation_key"]);
+
         return (request.Method.Method, uri.AbsolutePath) switch
         {
             ("GET", "/aspsps") => Ok(new
@@ -30,24 +39,28 @@ public sealed class DemoBankHandler(TimeProvider time) : HttpMessageHandler
                 access = new { valid_until = time.GetUtcNow().AddDays(180) },
                 accounts = new[]
                 {
-                    new
-                    {
-                        uid = Uid, identification_hash = "demo-konto-1", currency = "EUR", name = "Demokonto",
-                        account_id = new { iban = "AT611904300234573201" },
-                    },
+                    applicationId == "demo-anna"
+                        ? Account(OwnUid, "demo-konto-1", "Demokonto", "AT611904300234573201")
+                        : Account(OwnUid, "demo-konto-2", "Demokonto", "AT001234567890123456"),
+                    Account(JointUid, "demo-gemeinsam", "Gemeinschaftskonto", "AT009999888877776666"),
                 },
             }),
-            ("GET", $"/accounts/{Uid}/balances") => Ok(new
-            {
-                balances = new[]
-                {
-                    new { name = "Verfügbar", balance_type = "CLAV", balance_amount = new { currency = "EUR", amount = "2314.58" } },
-                },
-            }),
-            ("GET", $"/accounts/{Uid}/transactions") => Transactions(HttpUtility.ParseQueryString(uri.Query)["continuation_key"]),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = JsonContent.Create(new { error = "NOT_FOUND" }) },
         };
     }
+
+    private static object Account(string uid, string hash, string name, string iban) => new
+    {
+        uid, identification_hash = hash, currency = "EUR", name, account_id = new { iban },
+    };
+
+    private static HttpResponseMessage Balances() => Ok(new
+    {
+        balances = new[]
+        {
+            new { name = "Verfügbar", balance_type = "CLAV", balance_amount = new { currency = "EUR", amount = "2314.58" } },
+        },
+    });
 
     private static async Task<string> ApproveImmediatelyAsync(HttpRequestMessage request, CancellationToken ct)
     {

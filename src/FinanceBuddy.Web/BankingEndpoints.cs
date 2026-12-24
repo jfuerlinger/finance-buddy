@@ -8,8 +8,10 @@ public static class BankingEndpoints
     {
         app.MapGet("/", () => Results.Redirect("/accounts"));
 
-        app.MapGet("/banks", async (string country, EnableBankingClient client, CancellationToken ct) =>
-            (await client.GetBanksAsync(country.ToUpperInvariant(), ct)).Select(bank => new
+        app.MapGet("/people", (BankingStore store) => store.GetPeople().Select(p => p.Name));
+
+        app.MapGet("/banks", async (string country, BankingSettings settings, Func<string, EnableBankingClient> clientFor, CancellationToken ct) =>
+            (await clientFor(settings.AnyApplicationId).GetBanksAsync(country.ToUpperInvariant(), ct)).Select(bank => new
             {
                 bank.Name,
                 bank.Country,
@@ -17,17 +19,20 @@ public static class BankingEndpoints
                 bank.Beta,
             }));
 
-        app.MapGet("/connect", async (string bank, string country, AccountLinker linker, BankingSettings settings, CancellationToken ct) =>
-            Results.Redirect(await linker.StartAsync(bank, country, settings.RedirectUrl, ct)));
+        app.MapGet("/connect", async (string? person, string bank, string country, AccountLinker linker, BankingSettings settings, CancellationToken ct) =>
+            Results.Redirect(await linker.StartAsync(person, bank, country, settings.RedirectUrl, ct)));
 
         app.MapGet("/callback", CompleteAsync);
 
         app.MapPost("/sync", async (BankingStore store, AccountSync sync, CancellationToken ct) =>
             await SyncAsync(store.GetAccounts(), sync, afterAuthorization: false, ct));
 
-        app.MapGet("/accounts", (BankingStore store, TimeProvider time) => store.GetAccounts().Select(account => new
+        app.MapGet("/accounts", (string? person, BankingStore store, TimeProvider time) => store.GetAccounts()
+            .Where(account => person is null || account.Owners.Any(owner => BankingStore.SameName(owner, person)))
+            .Select(account => new
         {
             account.Id,
+            account.Owners,
             Bank = account.BankName,
             account.Name,
             account.Iban,
@@ -75,12 +80,12 @@ public static class BankingEndpoints
             try
             {
                 var result = await sync.SyncAsync(account, afterAuthorization, ct);
-                results.Add(new { account.Id, Bank = account.BankName, result.NewTransactions });
+                results.Add(new { account.Id, account.Owners, Bank = account.BankName, result.NewTransactions });
             }
             catch (Exception error) when (ErrorResponses.StatusOf(error) is { } failure)
             {
                 status = failure;
-                results.Add(new { account.Id, Bank = account.BankName, Error = ErrorResponses.Explain(error) });
+                results.Add(new { account.Id, account.Owners, Bank = account.BankName, Error = ErrorResponses.Explain(error) });
             }
         }
 
