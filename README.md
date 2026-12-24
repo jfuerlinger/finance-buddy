@@ -34,13 +34,9 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 | Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost startet in der Entwicklung alle Teile. Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
 | Oberfläche | Blazor, [statisch am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. Filter stehen in der Adresse. Es gibt keine dauerhafte Verbindung zum Browser, die bei jedem Neustart durch Watchtower abreißen würde. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
-| Datenbank | SQLite | Eine Datei, einfaches Backup, für einen Haushalt ausreichend. |
+| Datenbank | PostgreSQL 18, Zugriff mit [Npgsql](https://www.npgsql.org) | Vorgabe. Aspire startet sie in der Entwicklung als Container. Eigene Typen für Datum, Zeitpunkt und Dezimalzahlen, Sicherung im laufenden Betrieb. |
 | Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
-| Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien | Tests laufen ohne Bankzugang. |
-
-**Warum SQLite und nicht PostgreSQL?** Aspire könnte PostgreSQL als Container mitstarten. Das lohnt sich erst, wenn mehrere Prozesse gleichzeitig schreiben. Bis dahin gilt: Nur `FinanceBuddy.Web` öffnet die Datenbankdatei.
-
-SQLite hat keinen eigenen Dezimaltyp, und EF Core kann [`DateTimeOffset` dort nicht in SQL sortieren oder vergleichen](https://learn.microsoft.com/ef/core/providers/sqlite/limitations). Daher gelten die Regeln unter [Datenmodell](#datenmodell).
+| Tests | xUnit, API-Antworten aus erfundenen JSON-Dateien, Postgres über [Testcontainers](https://dotnet.testcontainers.org) | Tests laufen ohne Bankzugang, aber gegen eine echte Datenbank. Sie brauchen Docker oder in `FINANCE_BUDDY_TEST_POSTGRES` die Verbindung zu einem vorhandenen Server. |
 
 ### Oberfläche
 
@@ -89,7 +85,7 @@ flowchart LR
             Job --> Price["Kursquelle"]
             Job --> Depot["Depotquellen"]
         end
-        Core --> DB[("SQLite")]
+        Core --> DB[("PostgreSQL")]
         Bank --> DB
         Price --> DB
         Depot --> DB
@@ -231,8 +227,10 @@ erDiagram
 
 **Regeln**
 
-- **Beträge** stehen als Ganzzahl in der kleinsten Währungseinheit (bei EUR in Cent), dazu immer die Währung. Stückzahlen und Kurse haben mehr Nachkommastellen und werden als Dezimaltext gespeichert.
-- **Zeitpunkte** stehen in UTC, Buchungstage als reines Datum.
+- **Beträge** stehen als Ganzzahl in der kleinsten Währungseinheit (bei EUR in Cent), dazu immer die Währung. Stückzahlen und Kurse haben mehr Nachkommastellen und werden als `numeric` gespeichert.
+- **Zeitpunkte** stehen in UTC (`timestamptz`), Buchungstage als reines Datum (`date`).
+- **Schemas:** Echte Daten liegen im Schema `haushalt`, die der Demobank im Schema `demo`.
+- **Änderungen** am Datenmodell sind neue SQL-Skripte in `src/FinanceBuddy.Banking/Schema`. Die Anwendung führt fehlende Skripte beim Öffnen der Datenbank aus.
 - **Wiedererkennung:** `dedup_key` ist die `entry_reference`. Fehlt sie, entsteht der Schlüssel aus Datum, Betrag, Gegenpartei, Text und einer laufenden Nummer für gleiche Umsätze am selben Tag.
 - **Ersetzte Umsätze:** Manche Banken ersetzen eine Kartenautorisierung später durch die endgültige Buchung. Der alte Umsatz bekommt dann `removed_at` und zählt nicht mehr mit, bleibt aber nachvollziehbar.
 - **Kategorien:** Eine von Hand gesetzte Kategorie wird nie von einer Regel überschrieben.
@@ -260,7 +258,8 @@ So braucht GitHub keinen Zugang zum Heimnetz. Das Compose aus `aspire publish` w
 | `CloudflareAccess__Audience` | AUD-Tag der Access-Anwendung |
 | `EnableBanking__RedirectUrl` | öffentliche Adresse mit `/callback` |
 | `EnableBanking__UseDemoBank` | `true` für erfundene Daten |
-| `Storage__Folder` | im Image `/data`, dort ein Volume einbinden |
+| `ConnectionStrings__financebuddy` | `Host=…;Database=financebuddy;Username=…;Password=…`, der Benutzer muss Schemas anlegen dürfen |
+| `Storage__Folder` | im Image `/data`, für die Schlüsseldateien und die Übernahme einer alten SQLite-Datei |
 
 Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwicklung. Die Werte je Person beschreibt [docs/enable-banking.md](docs/enable-banking.md).
 
@@ -276,10 +275,11 @@ Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwic
 
 **Daten**
 
-- **Speicherort:** Die SQLite-Datei liegt in einem eigenen Volume auf einem verschlüsselten Datenträger.
-- **Backup:** Täglich über die Backup-Funktion von SQLite, verschlüsselt auf ein zweites Gerät. Eine laufende Datenbankdatei nicht einfach kopieren. Die Wiederherstellung einmal testen, bevor echte Historie entsteht, weil Banken alte Umsätze später oft nicht mehr liefern.
+- **Speicherort:** Postgres läuft als eigener Container ohne veröffentlichten Port, mit einem Volume auf einem verschlüsselten Datenträger. Neue Hauptversionen nicht automatisch einspielen, sie brauchen eine Übernahme der Daten.
+- **Übernahme aus SQLite:** Liegt in `Storage__Folder` noch eine `finance-buddy.db` und gibt es in Postgres kein Konto, übernimmt die Anwendung alle Daten daraus. Die Datei bleibt unverändert liegen und darf weg, sobald alles stimmt.
+- **Backup:** Täglich mit `pg_dump`, verschlüsselt auf ein zweites Gerät. Das Volume einer laufenden Datenbank nicht einfach kopieren. Die Wiederherstellung einmal testen, bevor echte Historie entsteht, weil Banken alte Umsätze später oft nicht mehr liefern.
 - **Überwachung:** Die Startseite zeigt je Bank den letzten erfolgreichen Abruf, Fehler und das Ablaufdatum der Freigabe.
-- **Updates:** Vor jeder Schemaänderung entsteht automatisch ein Backup.
+- **Updates:** Eine Schemaänderung gelingt ganz oder gar nicht. Ein Backup entsteht davor nicht von selbst.
 
 ## Offene Entscheidungen
 

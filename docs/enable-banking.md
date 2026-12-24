@@ -3,11 +3,11 @@
 Diese Anleitung führt vom Test mit erfundenen Daten bis zum ersten echten Konto bei der N26.
 
 > **Niemals ins Repository oder in einen Chat:** privater Schlüssel (`.pem`), Application ID, IBAN, Kontodaten.
-> Alles davon liegt in `~/.finance-buddy/`, also außerhalb des Repositorys.
+> Schlüssel liegen in `~/.finance-buddy/`, Kontodaten in der Postgres-Datenbank, beides also außerhalb des Repositorys.
 
 ## 1. Mit der Demobank ausprobieren
 
-Voraussetzung ist das .NET 11 SDK. Einmalig dem lokalen Zertifikat vertrauen, dann starten:
+Voraussetzung sind das .NET 11 SDK und Docker (oder Podman), denn Aspire startet Postgres als Container. Einmalig dem lokalen Zertifikat vertrauen, dann starten:
 
 ```shell
 dotnet dev-certs https --trust
@@ -30,7 +30,14 @@ Die Oberfläche braucht diese Adressen nicht, sie sind für Skripte und das Aspi
 | `GET /accounts` | Konten mit Personen, Saldo und Ablauf der Freigabe, mit `?person=…` gefiltert |
 | `GET /accounts/{id}/transactions` | Gespeicherte Umsätze |
 
-Die Demobank nutzt `demo.db`, echte Daten kommen in `finance-buddy.db`.
+Die Demobank nutzt das Schema `demo`, echte Daten kommen in das Schema `haushalt`. Beides liegt im Docker-Volume
+`finance-buddy-postgres` und bleibt nach dem Beenden erhalten. Wer es löscht, löscht auch die Kontodaten.
+
+### Bisher SQLite verwendet?
+
+Beim ersten Zugriff übernimmt Finance Buddy alle Daten aus `~/.finance-buddy/finance-buddy.db` (Demobank: `demo.db`) nach Postgres,
+solange dort noch kein Konto steht. Eine neue Freigabe ist nicht nötig. Die Datei bleibt unverändert liegen. Sie enthält echte
+Kontodaten und darf gelöscht werden, sobald alles stimmt.
 
 ## 2. Anwendung bei Enable Banking anlegen
 
@@ -83,8 +90,7 @@ Die alte Einstellung läuft weiter, die Person heißt dann „Person 1“. Für 
 2. Sich selbst als Nummer 0 eintragen, mit derselben Application ID wie bisher. **Die Nummer 0 bekommt alle schon gespeicherten Konten.**
 3. Weitere Personen ab Nummer 1 eintragen und neu starten.
 
-Eine neue Freigabe ist dafür nicht nötig. Vor dem Umbau legt Finance Buddy die Sicherung `finance-buddy.vor-version-1.db` an.
-Sie enthält echte Kontodaten und darf gelöscht werden, sobald alles stimmt.
+Eine neue Freigabe ist dafür nicht nötig.
 
 ### Gemeinschaftskonten
 

@@ -12,7 +12,8 @@ builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(services => BankingSettings.From(services.GetRequiredService<IConfiguration>()));
-builder.Services.AddSingleton(services => services.GetRequiredService<BankingSettings>().OpenStore());
+builder.Services.AddSingleton(services => services.GetRequiredService<BankingSettings>()
+    .OpenStore(services.GetRequiredService<ILogger<BankingStore>>()));
 // Jede Person hat eine eigene Anwendung bei Enable Banking, daher ein Client je Application ID.
 builder.Services.AddSingleton<Func<string, EnableBankingClient>>(services =>
 {

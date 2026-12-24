@@ -1,6 +1,7 @@
 using FinanceBuddy.Banking;
 using FinanceBuddy.Web.Components;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Npgsql;
 
 namespace FinanceBuddy.Web;
 
@@ -32,7 +33,7 @@ public static class ErrorResponses
         LinkException => StatusCodes.Status400BadRequest,
         DailyLimitException or EnableBankingException { StatusCode: 429 } => StatusCodes.Status429TooManyRequests,
         EnableBankingException or HttpRequestException or FormatException => StatusCodes.Status502BadGateway,
-        SettingsException => StatusCodes.Status503ServiceUnavailable,
+        SettingsException or NpgsqlException { IsTransient: true } => StatusCodes.Status503ServiceUnavailable,
         _ => null,
     };
 
@@ -40,6 +41,7 @@ public static class ErrorResponses
     {
         EnableBankingException { ErrorCode: "EXPIRED_SESSION" } => "Die Freigabe ist abgelaufen. Bitte das Konto unter „Einstellungen“ neu verbinden.",
         EnableBankingException { StatusCode: 429 } => "Die Bank lässt gerade keine weiteren Abrufe zu. Bitte in etwa sechs Stunden erneut versuchen.",
+        NpgsqlException => "Die Datenbank ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen.",
         _ => error.Message,
     };
 }
