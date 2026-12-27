@@ -80,6 +80,7 @@ public sealed class CloudflareAccessTests : IDisposable
     [InlineData("/auswertung")]
     [InlineData("/konten/1")]
     [InlineData("/einstellungen/verbindungen")]
+    [InlineData("/mcp")]
     [InlineData("/gibt-es-nicht")]
     public async Task Ohne_Token_gibt_es_keine_Seite(string path) =>
         Assert.Equal(HttpStatusCode.Unauthorized, await GetAccountsAsync(null, path: path));
@@ -87,6 +88,28 @@ public sealed class CloudflareAccessTests : IDisposable
     [Fact]
     public async Task Mit_Token_erscheint_die_Uebersicht() =>
         Assert.Equal(HttpStatusCode.OK, await GetAccountsAsync(Token(_rsa), path: "/"));
+
+    [Fact]
+    public async Task MCP_verlangt_das_Token_und_reicht_es_an_die_API_weiter()
+    {
+        using var factory = CreateFactory("Production", configured: true).WithWebHostBuilder(host =>
+            host.ConfigureTestServices(services => services.AddSingleton<OwnApi, CliAndMcpTests.OwnTestApi>()));
+
+        async Task<HttpResponseMessage> CallAsync(string? token)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoint.Path)
+            {
+                Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"people","arguments":{}}}""", System.Text.Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Accept.ParseAdd("application/json");
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            if (token is not null) request.Headers.Add(CloudflareAccess.TokenHeader, token);
+            return await factory.CreateClient().SendAsync(request);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await CallAsync(null)).StatusCode);
+        Assert.Contains("Anna", await (await CallAsync(Token(_rsa))).Content.ReadAsStringAsync());
+    }
 
     [Fact]
     public async Task Token_in_anderem_Header_zaehlt_nicht() =>

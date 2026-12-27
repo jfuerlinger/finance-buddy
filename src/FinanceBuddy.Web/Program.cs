@@ -49,6 +49,7 @@ builder.Services.AddSingleton<Func<string, BitpandaClient>>(services =>
 builder.Services.AddSingleton<DepotSync>();
 builder.Services.AddSingleton<DepotImport>();
 builder.Services.AddSingleton<HouseholdSync>();
+builder.AddMcpEndpoint();
 builder.Services.AddScoped<PageState>();
 // Unlesbare Eingaben beantwortet überall ErrorResponses, nicht nur in der Entwicklung.
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
@@ -62,6 +63,7 @@ app.UseStatusCodePagesWithReExecute("/nicht-gefunden");
 app.MapStaticAssets();
 app.MapBankingEndpoints();
 app.MapDepotEndpoints();
+app.MapMcp(McpEndpoint.Path);
 app.MapRazorComponents<App>();
 app.Run();
 

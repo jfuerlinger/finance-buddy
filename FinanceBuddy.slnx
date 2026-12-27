@@ -3,6 +3,7 @@
     <Project Path="src/FinanceBuddy.AppHost/FinanceBuddy.AppHost.csproj" />
     <Project Path="src/FinanceBuddy.Banking/FinanceBuddy.Banking.csproj" />
     <Project Path="src/FinanceBuddy.Cli/FinanceBuddy.Cli.csproj" />
+    <Project Path="src/FinanceBuddy.Tools/FinanceBuddy.Tools.csproj" />
     <Project Path="src/FinanceBuddy.Web/FinanceBuddy.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">

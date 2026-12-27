@@ -1,8 +1,38 @@
 # CLI und MCP-Server
 
-Das Programm `finance-buddy` bietet alle Funktionen der API, als Befehle für Menschen und als MCP-Server für Agenten. Beides entsteht aus derselben Liste in `src/FinanceBuddy.Cli/Operations.cs`. Ein Test schlägt fehl, sobald dort eine Funktion der API fehlt.
+Alle Funktionen der API gibt es auf drei Wegen. Alle entstehen aus derselben Liste in `src/FinanceBuddy.Tools/Operations.cs`. Ein Test schlägt fehl, sobald dort eine Funktion der API fehlt.
 
-## Installieren
+| Weg | Für wen |
+|---|---|
+| MCP-Server im Netz, `https://<adresse>/mcp` | Agenten auf jedem Gerät und in der Cloud, ohne Installation |
+| Befehle von `finance-buddy` | Menschen und Skripte |
+| `finance-buddy mcp` | Agenten auf dem eigenen Gerät, die Dateien von dort importieren sollen |
+
+Die Anmeldung läuft überall per OAuth 2: Der Browser öffnet sich, du meldest dich wie auf der Webseite an, und das Programm bekommt ein eigenes Token. Zugelassen ist nur, wer auch die Webseite öffnen darf.
+
+## Cloudflare einmalig einrichten
+
+Die Anmeldung übernimmt Cloudflare Access mit [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/). Finance Buddy selbst prüft wie bisher nur das Token von Access.
+
+1. **Zero Trust → Access controls → Applications** öffnen und die Anwendung bearbeiten.
+2. Unter **Advanced settings** **Managed OAuth** einschalten.
+3. **Allow localhost clients** und **Allow loopback clients** einschalten, für die CLI und Claude Code.
+4. Unter **Allowed redirect URIs** `https://claude.ai/api/mcp/auth_callback` eintragen, für Claude im Web, in der App und in Cowork.
+5. **Access token lifetime** auf 15 Minuten und **Grant session duration** auf zwei Wochen stellen. Tokens erneuern sich von selbst, nach zwei Wochen ist eine neue Anmeldung nötig.
+
+## MCP-Server im Netz
+
+In Claude unter **Einstellungen → Connectors** einen eigenen Connector mit der Adresse `https://<adresse>/mcp` anlegen und auf „Verbinden“ drücken.
+
+In Claude Code hinzufügen und danach mit `/mcp` anmelden:
+
+```shell
+claude mcp add --transport http finance-buddy https://finance.example/mcp
+```
+
+Dieser Server liest keine Dateien. `import_trade_republic` erwartet hier den Inhalt der CSV-Datei als `csv`. Für lange Exporte ist der Import über die Webseite oder die CLI einfacher.
+
+## CLI
 
 Voraussetzung ist das .NET 11 SDK. Im Ordner des Repositorys:
 
@@ -13,38 +43,27 @@ dotnet tool install --global FinanceBuddy.Cli --add-source ./dist
 
 Für eine neue Fassung zuerst `dotnet tool uninstall --global FinanceBuddy.Cli` ausführen und dann beide Schritte wiederholen.
 
-## Mit dem Server verbinden
-
-| Umgebungsvariable | Wert |
-|---|---|
-| `FINANCE_BUDDY_URL` | Adresse von Finance Buddy, ohne Angabe `https://localhost:7443` |
-| `FINANCE_BUDDY_ACCESS_CLIENT_ID` | Client ID des Dienst-Tokens, nur hinter Cloudflare Access |
-| `FINANCE_BUDDY_ACCESS_CLIENT_SECRET` | Client Secret des Dienst-Tokens |
-
-Das Dienst-Token für den Zugang durch Cloudflare Access:
-
-1. In Cloudflare unter **Zero Trust → Access controls → Service credentials → Service Tokens** [ein Token anlegen](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/). Das Secret wird nur einmal angezeigt.
-2. Bei der Anwendung Finance Buddy eine zusätzliche Richtlinie mit der Aktion **Service Auth** anlegen, die genau dieses Token zulässt.
-
-Wer das Token hat, kann alle Kontodaten lesen und Depotdaten ändern. Es gehört nicht ins Repository und nicht in einen Chat.
-
-## Befehle
+Die Adresse steht in der Umgebungsvariable `FINANCE_BUDDY_URL`, ohne Angabe gilt `https://localhost:7443`. Danach:
 
 ```shell
+finance-buddy login
 finance-buddy --help
 finance-buddy portfolios
 finance-buddy import-trade-republic --person Anna --file ~/Downloads/export.csv
 finance-buddy save-entries --file buchungen.json
+finance-buddy logout
 ```
 
 `finance-buddy <befehl> --help` zeigt alle Angaben, bei Befehlen mit JSON-Datei auch deren Aufbau. Ergebnisse kommen als JSON. Rückgabewert: 0 Erfolg, 1 Fehler, 2 falsche Bedienung.
 
-## MCP-Server
+Die Tokens liegen in `~/.finance-buddy/login.json`, unter macOS und Linux nur für dich lesbar. Wer die Datei hat, kann alle Kontodaten lesen und Depotdaten ändern. `finance-buddy logout` widerruft und löscht sie.
 
-In Claude Code:
+## MCP-Server auf dem eigenen Gerät
+
+Einmal `finance-buddy login` ausführen, dann gilt die Anmeldung auch hier. In Claude Code:
 
 ```shell
-claude mcp add finance-buddy --env FINANCE_BUDDY_URL=https://finance.example --env FINANCE_BUDDY_ACCESS_CLIENT_ID=... --env FINANCE_BUDDY_ACCESS_CLIENT_SECRET=... -- finance-buddy mcp
+claude mcp add finance-buddy --env FINANCE_BUDDY_URL=https://finance.example -- finance-buddy mcp
 ```
 
 In der Claude-Desktop-App unter `mcpServers` in `claude_desktop_config.json`. Findet die App das Programm nicht, den vollen Pfad angeben, meist `~/.dotnet/tools/finance-buddy` (ausgeschrieben, ohne `~`):
@@ -55,17 +74,11 @@ In der Claude-Desktop-App unter `mcpServers` in `claude_desktop_config.json`. Fi
     "finance-buddy": {
       "command": "finance-buddy",
       "args": ["mcp"],
-      "env": {
-        "FINANCE_BUDDY_URL": "https://finance.example",
-        "FINANCE_BUDDY_ACCESS_CLIENT_ID": "...",
-        "FINANCE_BUDDY_ACCESS_CLIENT_SECRET": "..."
-      }
+      "env": { "FINANCE_BUDDY_URL": "https://finance.example" }
     }
   }
 }
 ```
-
-Der Server läuft auf dem eigenen Gerät und spricht über die Standardein- und -ausgabe. Agenten, die in der Cloud laufen, erreichen ihn nicht.
 
 ## Depotdaten einpflegen
 

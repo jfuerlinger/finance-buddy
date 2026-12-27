@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-namespace FinanceBuddy.Cli;
+namespace FinanceBuddy.Tools;
 
 public enum Effect
 {
@@ -18,6 +18,14 @@ public sealed record Parameter(string Name, string Schema, bool Required = false
 /// <param name="Path">Adresse mit Platzhaltern wie {id}. Übrige Angaben kommen bei GET in die Adresse, sonst als JSON in den Inhalt.</param>
 public sealed record Operation(string Name, HttpMethod Method, string Path, Effect Effect, string Description, params Parameter[] Parameters)
 {
+    /// <summary>Für den Server im Netz, der keine Dateien des Agenten lesen kann: Statt des Pfads kommt der Inhalt.</summary>
+    public Operation WithoutLocalFiles() => this with
+    {
+        Parameters = [.. Parameters.Select(p => p.SendFileAs is { } field
+            ? new Parameter(field, """{"type":"string","description":"Vollständiger, unveränderter Inhalt der CSV-Datei samt Kopfzeile"}""", p.Required)
+            : p)],
+    };
+
     public string ToolName => Name.Replace('-', '_');
 
     /// <summary>Angaben stehen als JSON im Inhalt der Anfrage.</summary>

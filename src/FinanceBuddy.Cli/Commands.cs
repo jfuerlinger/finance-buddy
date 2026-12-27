@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FinanceBuddy.Tools;
 
 namespace FinanceBuddy.Cli;
 
@@ -33,7 +34,7 @@ public static class Commands
         {
             arguments = await ParseAsync(operation, args[1..], input, ct);
         }
-        catch (CliException error)
+        catch (ToolException error)
         {
             await errors.WriteLineAsync($"{error.Message}\n\n{Help(operation)}");
             return 2;
@@ -44,7 +45,7 @@ public static class Commands
             await output.WriteLineAsync(await connect().RunAsync(operation, arguments, ct));
             return 0;
         }
-        catch (CliException error)
+        catch (ToolException error)
         {
             await errors.WriteLineAsync(error.Message);
             return 1;
@@ -58,12 +59,12 @@ public static class Commands
         for (var i = 0; i < args.Length; i += 2)
         {
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 == args.Length)
-                throw new CliException($"Erwartet wird --name wert, gefunden wurde {args[i]}.");
+                throw new ToolException($"Erwartet wird --name wert, gefunden wurde {args[i]}.");
             var name = args[i][2..];
             if (name == "file" && TakesJsonFile(operation))
                 file = await ReadFileAsync(args[i + 1], input, ct);
             else if (operation.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is not { } parameter)
-                throw new CliException($"{operation.Name} kennt die Angabe --{name} nicht.");
+                throw new ToolException($"{operation.Name} kennt die Angabe --{name} nicht.");
             else
                 given[parameter.Name] = IsList(parameter) ? ParseJson(args[i + 1], "--" + name) : args[i + 1];
         }
@@ -73,7 +74,7 @@ public static class Commands
         foreach (var (name, value) in given)
             result[name] = value?.DeepClone();
         if (operation.Parameters.FirstOrDefault(p => p.Required && result[p.Name] is null) is { } missing)
-            throw new CliException($"Es fehlt --{missing.Name}.");
+            throw new ToolException($"Es fehlt --{missing.Name}.");
         return result;
     }
 
@@ -82,11 +83,11 @@ public static class Commands
         try
         {
             var text = path == "-" ? await input.ReadToEndAsync(ct) : await File.ReadAllTextAsync(path, ct);
-            return ParseJson(text, path) as JsonObject ?? throw new CliException($"{path} enthält kein JSON-Objekt.");
+            return ParseJson(text, path) as JsonObject ?? throw new ToolException($"{path} enthält kein JSON-Objekt.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            throw new CliException($"{path} lässt sich nicht lesen: {error.Message}");
+            throw new ToolException($"{path} lässt sich nicht lesen: {error.Message}");
         }
     }
 
@@ -98,7 +99,7 @@ public static class Commands
         }
         catch (JsonException error)
         {
-            throw new CliException($"{source} enthält kein gültiges JSON: {error.Message}");
+            throw new ToolException($"{source} enthält kein gültiges JSON: {error.Message}");
         }
     }
 
@@ -112,8 +113,10 @@ public static class Commands
         var text = new StringBuilder("Finance Buddy auf der Kommandozeile\n\nfinance-buddy <befehl> [--name wert ...]\n\n");
         foreach (var operation in Operations.All)
             text.AppendLine($"  {operation.Name,-23}{operation.Description}");
-        text.AppendLine($"  {"mcp",-23}MCP-Server für Agenten starten, mit denselben Funktionen.");
-        text.Append("\nAngaben zu einem Befehl zeigt: finance-buddy <befehl> --help\nAdresse und Anmeldung stehen in Umgebungsvariablen, siehe docs/cli-und-mcp.md.");
+        text.AppendLine($"  {"login",-23}Im Browser anmelden. Gilt danach auch für den MCP-Server auf diesem Gerät.");
+        text.AppendLine($"  {"logout",-23}Anmeldung auf diesem Gerät widerrufen und löschen.");
+        text.AppendLine($"  {"mcp",-23}MCP-Server für Agenten auf diesem Gerät starten, mit denselben Funktionen.");
+        text.Append("\nAngaben zu einem Befehl zeigt: finance-buddy <befehl> --help\nDie Adresse steht in der Umgebungsvariable FINANCE_BUDDY_URL, siehe docs/cli-und-mcp.md.");
         return text.ToString();
     }
 
