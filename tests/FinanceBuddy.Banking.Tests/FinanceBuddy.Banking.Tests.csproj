@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FinanceBuddy.Banking\FinanceBuddy.Banking.csproj" />
+    <ProjectReference Include="..\..\src\FinanceBuddy.Cli\FinanceBuddy.Cli.csproj" />
     <ProjectReference Include="..\..\src\FinanceBuddy.Web\FinanceBuddy.Web.csproj" />
   </ItemGroup>
 

@@ -89,6 +89,7 @@ kbd { margin-left: auto; padding: 0 var(--space-2); border: 1px solid var(--bord
 .message { margin: 0; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); background: var(--surface-current); list-style: none; }
 .message--error { color: var(--critical); }
 .connect { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-5); padding: var(--space-5) var(--space-5) 0; }
+.connect:has(+ .gap), .connect:has(+ .sf-splitter) { padding-bottom: var(--space-5); }
 .palette .navitem { border-radius: var(--radius-sm); }
 
 /* Tabellen */

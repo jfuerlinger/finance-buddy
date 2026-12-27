@@ -3,7 +3,7 @@
 Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://finanzfluss.de/copilot): alle Konten, Umsätze und Depots an einem Ort, mit Vermögensverlauf und kategorisierten Ausgaben.
 
 > **Stand: in Arbeit.** Fertig sind der Abruf über Enable Banking und die [Oberfläche](#oberfläche) für Konten und Umsätze.
-> [Kategorien](#kategorien) lernt Finance Buddy aus deinen Zuordnungen. Depots und Vermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
+> [Kategorien](#kategorien) lernt Finance Buddy aus deinen Zuordnungen. [Depots](#depots) kommen von Bitpanda, aus CSV-Dateien von Trade Republic oder über [CLI und MCP-Server](docs/cli-und-mcp.md). Kurse und Gesamtvermögen fehlen noch. Dieses Dokument legt Umfang, Technik und Architektur fest.
 >
 > **[Annahme]** markiert, was noch nicht bestätigt ist. Die offenen Punkte stehen gesammelt unter [Offene Entscheidungen](#offene-entscheidungen).
 
@@ -16,13 +16,13 @@ Private Finanzübersicht nach dem Vorbild von [Finanzfluss Copilot](https://fina
 |---|---|
 | **1. Konten** | Banken über Enable Banking verbinden, Salden und Umsätze täglich abrufen, Kontenliste und Umsatzliste mit Suche |
 | **2. Ausgaben** | Kategorien mit selbst lernender Zuordnung, Einnahmen, Ausgaben und Sparquote je Monat |
-| **3. Depots** | Bestände und Buchungen automatisch abrufen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
+| **3. Depots** | Bestände und Buchungen abrufen, importieren oder über CLI und MCP eintragen, Kurse laden, Wert und Gewinn je Position, auch für Kryptowerte |
 | **4. Vermögen** | Gesamtvermögen über die Zeit, Aufteilung nach Anlageklasse, manuelle Werte wie Bargeld oder Kredite |
 | **Später** | Zeitgewichtete Rendite, Dividendenübersicht, Budgets, Vergleich mit Indizes |
 
 **Nicht vorgesehen:** Überweisungen oder Wertpapieraufträge (die Anwendung liest nur), Nutzung durch Dritte, Steuerberechnung, native Apps für iOS und Android.
 
-**Ein Haushalt, eine Übersicht:** Finance Buddy verwaltet die Konten und Depots aller Personen im Haushalt gemeinsam. Alle zugelassenen Personen sehen dasselbe, getrennte Rechte gibt es nicht. Jedes Konto und Depot ist einer oder mehreren Personen zugeordnet, damit sich die Übersicht nach Person filtern lässt.
+**Ein Haushalt, eine Übersicht:** Finance Buddy verwaltet die Konten und Depots aller Personen im Haushalt gemeinsam. Alle zugelassenen Personen sehen dasselbe, getrennte Rechte gibt es nicht. Jedes Konto ist einer oder mehreren Personen zugeordnet, jedes Depot genau einer, damit sich die Übersicht nach Person filtern lässt.
 
 ## Technik
 
@@ -32,7 +32,7 @@ Festgelegt sind C# mit .NET 11, Orchestrierung mit [Aspire](https://aspire.dev) 
 |---|---|---|
 | Sprache und Laufzeit | C# mit .NET 11 | Vorgabe. [Support bis 14.11.2028](https://dotnet.microsoft.com/en-us/platform/support/policy), gleich lang wie bei .NET 10. `decimal` rechnet Kurse und Stückzahlen ohne Rundungsfehler von Gleitkommazahlen. |
 | Orchestrierung | Aspire 17 | Vorgabe. Ein AppHost startet in der Entwicklung alle Teile. Logs, Traces und Metriken sind im Aspire-Dashboard sichtbar. |
-| Oberfläche | Blazor, [statisch am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | Eine Sprache für alles, keine eigene Web-API nötig. Bankdaten und Schlüssel bleiben am Server. Filter stehen in der Adresse. Es gibt keine dauerhafte Verbindung zum Browser, die bei jedem Neustart durch Watchtower abreißen würde. |
+| Oberfläche | Blazor, [statisch am Server gerendert](https://learn.microsoft.com/aspnet/core/blazor/components/render-modes) | Eine Sprache für alles. Bankdaten und Schlüssel bleiben am Server. Filter stehen in der Adresse. Es gibt keine dauerhafte Verbindung zum Browser, die bei jedem Neustart durch Watchtower abreißen würde. |
 | Hintergrundabruf | `BackgroundService` in derselben Anwendung | Ein täglicher Lauf braucht keinen eigenen Dienst. |
 | Datenbank | PostgreSQL 18, Zugriff mit [Npgsql](https://www.npgsql.org) | Vorgabe. Aspire startet sie in der Entwicklung als Container. Eigene Typen für Datum, Zeitpunkt und Dezimalzahlen, Sicherung im laufenden Betrieb. |
 | Zugang | Cloudflare Tunnel mit Cloudflare Access | Vorgabe. Kein offener Port am Router, Anmeldung vor der Anwendung. |
@@ -47,6 +47,7 @@ Das Menü folgt dem [Project Buddy](https://github.com/jfuerlinger/project-buddy
 | Übersicht | Gesamtsaldo, laufender Monat, Saldoverlauf, Einnahmen und Ausgaben je Monat, größte Ausgaben |
 | Umsätze | Suche und Filter, links die Gegenseiten mit Summe, rechts die Umsätze, darunter alle Angaben zum gewählten Umsatz |
 | Auswertung | Einnahmen, Ausgaben, Sparquote und Saldo je Monat, dazu Summen je Gegenseite oder Kategorie |
+| Depots | Bestände mit Wert und Gewinn je Depot, letzte Buchungen |
 | Konto | Saldo, Verlauf und letzte Umsätze eines Kontos |
 | Einstellungen | Konten verbinden und abrufen, Kategorien verwalten, helle oder dunkle Darstellung |
 
@@ -71,15 +72,15 @@ Wähle bei einem Umsatz eine Kategorie, und ähnliche Umsätze übernehmen sie s
 |---|---|
 | `src/FinanceBuddy.AppHost` | Aspire: startet lokal alles und beschreibt den Betrieb |
 | `src/FinanceBuddy.Web` | ASP.NET-Core-Anwendung: Oberfläche, Rückleitung der Bank, täglicher Abruf |
-| `src/FinanceBuddy.Scraper` | Browser-Abruf für Depotanbieter ohne Schnittstelle, eigener Container (ab Stufe 3) |
-| `src/FinanceBuddy.Banking` | Enable-Banking-Client, Abruflogik, Speicherung |
+| `src/FinanceBuddy.Cli` | Kommandozeile und MCP-Server mit allen Funktionen der API, siehe [Anleitung](docs/cli-und-mcp.md) |
+| `src/FinanceBuddy.Banking` | Clients für Enable Banking und Bitpanda, CSV-Import, Abruflogik, Speicherung |
 | `tests/FinanceBuddy.Banking.Tests` | Tests mit erfundenen Daten |
 
 Aspire 17 verlangt für den AppHost mindestens .NET 10, das Paket [`Aspire.Hosting.AppHost`](https://www.nuget.org/packages/Aspire.Hosting.AppHost) unterstützt auch .NET 11. `Aspire.AppHost.Sdk` und `AddProject` sind [veraltet](https://devblogs.microsoft.com/aspire/whats-new-aspire-17/), neue Projekte verwenden `Microsoft.NET.Sdk` und `AddDotnetProject`.
 
 ## Architektur
 
-Eine Hauptanwendung mit klar getrennten Modulen, dazu ein eigener Container für das Scraping. Jede Datenquelle steckt hinter einer Schnittstelle, damit ein Depotanbieter oder eine Kursquelle austauschbar bleibt.
+Eine Hauptanwendung mit klar getrennten Modulen. CLI und MCP-Server laufen auf dem eigenen Gerät und nutzen nur die API.
 
 ```mermaid
 flowchart LR
@@ -98,15 +99,16 @@ flowchart LR
         Bank --> DB
         Price --> DB
         Depot --> DB
-        Folder["Überwachter Ordner (CSV)"] --> Depot
-        Depot --> Scraper["FinanceBuddy.Scraper (Browser)"]
+        Proxy --> ImportApi["API"]
+        ImportApi --> DB
         App -. "Logs, Traces" .-> Dash["Aspire-Dashboard"]
     end
     Bank --> EB["Enable Banking API"]
     EB --> Banks["Banken"]
     Price --> Quotes["Anbieter für Kursdaten"]
-    Depot --> Api["Schnittstellen der Depotanbieter"]
-    Scraper --> Sites["Webseiten der Depotanbieter"]
+    Depot --> Api["Schnittstelle von Bitpanda"]
+    Agent["Agent"] --> Mcp["finance-buddy (CLI und MCP)"]
+    Mcp --> CF
 ```
 
 ### Konten über Enable Banking
@@ -171,24 +173,17 @@ Finance Buddy unterstützt mehrere Banken gleichzeitig, auch aus verschiedenen L
 
 Enable Banking kennt [keinen Kontotyp für Wertpapierdepots](https://enablebanking.com/docs/api/reference/) (`CACC`, `CARD`, `CASH`, `LOAN`, `SVGS`, `OTHR`). Depots und Kryptowerte brauchen daher einen eigenen Weg. Das Verrechnungskonto eines Depots kann trotzdem als Bankkonto abrufbar sein, das ist je Anbieter zu prüfen.
 
-Der Abruf läuft so weit wie möglich automatisch. Je Anbieter gilt diese Reihenfolge:
+| Anbieter | Weg |
+|---|---|
+| Bitpanda | Automatisch über die [offizielle Schnittstelle](docs/bitpanda.md), mit einem Schlüssel, der nur lesen darf |
+| Trade Republic | [CSV-Export aus der App](docs/cli-und-mcp.md#csv-von-trade-republic) oder ein eigener Agent über den MCP-Server |
+| Alle anderen | Ein eigener Agent liest etwa die PDF-Belege und trägt die Daten über den [MCP-Server](docs/cli-und-mcp.md) ein |
 
-1. **Offizielle Schnittstelle** mit einem Schlüssel, der nur lesen darf.
-2. **Web-Scraping** nur, wenn es keine Schnittstelle gibt und der Anbieter automatisierte Zugriffe nicht verbietet. Ein eigener Container `FinanceBuddy.Scraper` meldet sich mit einem ferngesteuerten Browser an und liest Bestände und Buchungen aus.
-3. **CSV-Datei**, wenn beides ausscheidet. Die Datei wird von Hand beim Anbieter exportiert und in einem überwachten Ordner abgelegt. Finance Buddy liest sie automatisch ein.
+Finance Buddy selbst meldet sich bei keinem Depotanbieter mit Benutzername und Passwort an und speichert keine solchen Zugangsdaten. Die [Kundenvereinbarung](https://assets.traderepublic.com/assets/files/CA_AT-de.pdf) von Trade Republic (Ziffer III.1.3, Stand 12/2026) verbietet den Zugriff über andere Programme als die App.
 
-Beim Einlesen einer CSV-Datei werden bereits bekannte Buchungen übersprungen, auch wenn sich die Zeiträume zweier Dateien überschneiden. Steht eine korrigierte Buchung zusätzlich zur ursprünglichen in der Datei, etwa bei Dividenden, zählt nur die Korrektur.
-
-Für das Scraping gilt:
-
-- **Zweiter Faktor:** Verlangt ein Anbieter eine Freigabe in seiner App, ist sie von Hand nötig. Manche verlangen das bei jeder Anmeldung. Der Abruf hat dafür den Zustand „wartet auf Freigabe“ und schickt eine Benachrichtigung.
-- **Fehlgeschlagene Anmeldung:** Es gibt keinen automatischen zweiten Versuch, damit der Zugang nicht gesperrt wird.
-- **Auslöser:** Der Abruf läuft nach Zeitplan. **[Annahme]** Wo jede Anmeldung eine Freigabe braucht, startet ihn erst eine neue Buchung am Verrechnungskonto. Das ist noch nicht getestet.
-- **Fremde Programme:** Der Container kann fertige Werkzeuge ausführen, etwa zum Laden und Auslesen von PDF-Belegen. Version und Prüfsumme sind festgelegt, weil diese Programme Zugangsdaten sehen können.
-- **Zugangsdaten:** Sie erlauben oft mehr als nur Lesen. Sie liegen nur auf dem Server, und der Scraper enthält keine Funktionen für Aufträge oder Überweisungen.
-- **Nutzungsbedingungen:** Sie werden vor dem Bau je Anbieter geprüft. Wer automatisierte Zugriffe verbietet, wird nicht gescrapt, sondern über die CSV-Datei angebunden.
-- **Ausfälle:** Ändert sich eine Webseite, bricht der Abruf ab, statt falsche Werte zu speichern. Die letzten gültigen Bestände bleiben sichtbar, mit Datum.
-- **Trennung:** Der Scraper öffnet die Datenbank nicht. Er liefert seine Ergebnisse nur an `FinanceBuddy.Web`.
+- **Buchungen** werden an der Kennung des Anbieters wiedererkannt, dieselbe Buchung wird nie doppelt gespeichert.
+- **Bestände** gelten für einen Tag und kommen immer vom Anbieter oder vom Agenten. Sie werden nicht aus den Buchungen berechnet.
+- **Ausfälle:** Passt eine Antwort oder Datei nicht zum erwarteten Format, wird nichts gespeichert. Der letzte Bestand bleibt mit seinem Datum sichtbar.
 
 Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen ist.
 
@@ -198,7 +193,7 @@ Kurse kommen täglich von einem Anbieter für Kursdaten, der noch auszuwählen i
 erDiagram
     PERSON ||--o{ CONNECTION : erteilt
     PERSON }|--o{ ACCOUNT : besitzt
-    PERSON }|--o{ PORTFOLIO : besitzt
+    PERSON ||--o{ PORTFOLIO : besitzt
     CONNECTION ||--o{ ACCOUNT : liefert
     CONNECTION |o--o{ FETCH_ATTEMPT : protokolliert
     ACCOUNT ||--o{ BALANCE : hat
@@ -210,7 +205,6 @@ erDiagram
     SECURITY |o--o{ PORTFOLIO_ENTRY : betrifft
     SECURITY ||--o{ PRICE : hat
     PORTFOLIO ||--o{ HOLDING : meldet
-    PORTFOLIO |o--o{ FETCH_ATTEMPT : protokolliert
     SECURITY ||--o{ HOLDING : betrifft
     ACCOUNT |o--o{ NET_WORTH_ITEM : bewertet
     PORTFOLIO |o--o{ NET_WORTH_ITEM : bewertet
@@ -219,18 +213,18 @@ erDiagram
 | Tabelle | Zweck | Wichtige Felder |
 |---|---|---|
 | `people` | Person im Haushalt | Name, Kennung der eigenen Enable-Banking-Anwendung (nicht der Schlüssel) |
-| `account_owners`, `portfolio_owners` | Zuordnung zu einer oder mehreren Personen | Konto oder Depot, Person |
+| `account_owners` | Zuordnung zu einer oder mehreren Personen | Konto, Person |
 | `connections` | Freigabe bei einer Bank | Person, Bank, Session-ID, gültig bis, Status, letzter Abruf |
 | `accounts` | Giro-, Spar-, Karten-, Kredit- oder manuelles Konto | `identification_hash` (eindeutig, leer bei manuellen Konten), aktuelle Konto-ID, Name, Art, Währung |
 | `balances` | Kontostand zu einem Zeitpunkt | Konto, Datum, Saldoart, Betrag |
 | `transactions` | Umsatz | Konto, `dedup_key` (eindeutig je Konto), Buchungs- und Valutadatum, Betrag mit Vorzeichen, Gegenpartei, Text, Status, `removed_at` |
-| `fetch_attempts` | Protokoll der Abrufe bei Banken und Depotanbietern, schützt vor Tageslimits und wiederholten Fehlanmeldungen | Bankfreigabe oder Depot, Zeitpunkt, Auslöser, Ergebnis (auch „wartet auf Freigabe“) |
+| `fetch_attempts` | Protokoll der Abrufe bei Banken, schützt vor Tageslimits | Bankfreigabe, Zeitpunkt, Auslöser, Ergebnis |
 | `categories` | Kategorie | Name (eindeutig ohne Groß- und Kleinschreibung) |
 | `category_decisions` | Selbst gewählte Kategorie | Umsatz, Kategorie, Zeitpunkt |
-| `portfolios` | Depot | Name, Anbieter, Währung |
-| `securities` | Wertpapier oder Kryptowert | Kennung (ISIN, bei Kryptowerten das Symbol), Name, Anlageklasse, Währung |
-| `portfolio_entries` | Kauf, Verkauf, Dividende, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Wertpapier, Datum, Art, Stückzahl, Kurs, Betrag, Importschlüssel |
-| `holdings` | Vom Anbieter gemeldeter Bestand an einem Tag | Depot, Wertpapier, Datum, Stückzahl, Wert |
+| `portfolios` | Depot, je Anbieter und Person eines | Anbieter, Person, letzter Abruf, Tag des neuesten Bestands |
+| `securities` | Wertpapier, Kryptowert oder Guthaben | Anbieter und dessen Kennung (eindeutig), Name, Symbol, ISIN, Art |
+| `portfolio_entries` | Kauf, Verkauf, Dividende, Zinsen, Gebühr, Steuer, Ein- oder Ausbuchung | Depot, Kennung beim Anbieter (eindeutig je Depot), Tag, Art, Wertpapier, Stückzahl, Kurs, Betrag |
+| `holdings` | Vom Anbieter gemeldeter Bestand an einem Tag | Depot, Wertpapier, Tag, Stückzahl, Wert, Gewinn laut Anbieter |
 | `prices` | Tageskurs | Wertpapier, Datum, Kurs, Währung, Quelle |
 | `net_worth_items` | Tageswert eines Kontos oder Depots | Datum, Konto oder Depot, Wert in EUR |
 
@@ -294,7 +288,6 @@ Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwic
 
 | Frage | Annahme bis dahin | Auswirkung |
 |---|---|---|
-| Welcher automatische Weg je Depotanbieter? | Schnittstelle, sonst Scraping, sonst CSV-Datei | Umfang des Scrapers, Freigaben von Hand, Nutzungsbedingungen |
 | Woher kommen die Kurse? | Ein Anbieter mit Tageskursen | Kosten, Abdeckung |
 | Erlaubt Enable Banking den gemeinsamen Betrieb mit den Schlüsseln mehrerer Personen und den täglichen Abruf? | Ja, mit einer eigenen Anwendung je Person | Verknüpfung, Abrufplan |
 

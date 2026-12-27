@@ -3,10 +3,11 @@
 @inject BankingStore Store
 @inject BankingSettings Settings
 @inject HouseholdSync Sync
+@inject DepotImport Import
 @inject Func<string, EnableBankingClient> ClientFor
 
-<PageHead Title="Verbindungen" Sub="Konten des ganzen Haushalts">
-    @if (_accounts.Count > 0)
+<PageHead Title="Verbindungen" Sub="Konten und Depots des ganzen Haushalts">
+    @if (_accounts.Count > 0 || _depotOwners.Count > 0)
     {
         <form method="post" @formname="abrufen" @onsubmit="SyncAsync" data-enhance data-busy="Wird abgerufen…">
             <button class="sf-btn sf-btn--primary body"><Icon Name="refresh" /><span>Jetzt abrufen</span></button>
@@ -26,6 +27,10 @@
             @foreach (var outcome in _outcomes)
             {
                 <li>@(outcome.Account.Name ?? outcome.Account.BankName): @(outcome.Error ?? (outcome.NewTransactions == 0 ? "Keine neuen Umsätze." : Format.Count(outcome.NewTransactions, "neuer Umsatz.", "neue Umsätze.")))</li>
+            }
+            @foreach (var depot in _depotOutcomes)
+            {
+                <li>@depot.Provider @depot.Owner: @(depot.Error ?? Format.Count(depot.Positions, "Position.", "Positionen."))</li>
             }
         </ul>
     }
@@ -108,6 +113,54 @@
             </form>
             <p class="empty">Jede Person verbindet nur eigene Konten. Danach geht es zur Bank und nach der Freigabe hierher zurück.</p>
         }
+        <Gap />
+        <PanelHead Label="Bitpanda" Hint="Einrichtung in docs/bitpanda.md" />
+        <div class="sf-gridwrap">
+            <table class="sf-grid connections body">
+                <caption class="sr-only">Bitpanda je Person</caption>
+                <thead>
+                    <tr>
+                        <th scope="col" class="body-strong">Person</th>
+                        <th scope="col" class="body-strong">Letzter Abruf</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var person in State.People)
+                    {
+                        <tr class="is-tall">
+                            <th scope="row" class="body-strong">@person</th>
+                            <td>
+                                @if (_depots.FirstOrDefault(d => d.Provider == BitpandaClient.Provider && d.Owner == person) is { } depot)
+                                {
+                                    @Format.Time(depot.LastSyncedAt)
+                                }
+                                else if (_depotOwners.Contains(person))
+                                {
+                                    <span class="sf-tag sf-tag--attention caption">Noch nie</span>
+                                }
+                                @if (!_depotOwners.Contains(person))
+                                {
+                                    <span class="sf-tag caption">Kein Schlüssel hinterlegt</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Gap />
+        <PanelHead Label="Trade Republic" Hint="CSV aus der App: Profil, Kontoauszüge, Transaktionsexport" />
+        @if (_importMessage is not null)
+        {
+            <p class="@(_importFailed ? "message message--error" : "message")" role="@(_importFailed ? "alert" : "status")">@_importMessage</p>
+        }
+        <form class="connect" method="post" enctype="multipart/form-data" @formname="traderepublic" @onsubmit="ImportAsync" data-busy="Wird importiert…">
+            <SelectField Name="ImportPerson" Label="Person" Value="@(ImportPerson ?? State.People[0])" Options="State.People.Select(p => (p, p))" />
+            <InputField Name="ImportName" Label="Name des Depots" Value="@(ImportName ?? "Trade Republic")" />
+            <InputField Name="ImportFile" Label="CSV-Datei" type="file" accept=".csv,text/csv" required="required" />
+            <button class="sf-btn sf-btn--primary body">Importieren</button>
+        </form>
+        <p class="empty">Dieselbe Buchung wird nie doppelt gespeichert, Zeiträume dürfen sich also überschneiden. Ein Kinderdepot braucht einen eigenen Namen.</p>
     }
 </div>
 
@@ -116,6 +169,9 @@
 
     private IReadOnlyList<StoredAccount> _accounts = [];
     private IReadOnlyList<SyncOutcome>? _outcomes;
+    private IReadOnlyList<DepotOutcome> _depotOutcomes = [];
+    private IReadOnlyList<StoredDepot> _depots = [];
+    private IReadOnlyList<string> _depotOwners = [];
     private string? _country;
     private IReadOnlyList<string> _banks = [];
     private string? _bankError;
@@ -123,6 +179,8 @@
     protected override async Task OnInitializedAsync()
     {
         _accounts = Store.GetAccounts();
+        _depots = Store.GetDepots();
+        _depotOwners = Settings.BitpandaOwners;
         _country = Countries.FirstOrDefault(c => c.Item1 != "" && c.Item1 == State.Value("land")).Item1;
         if (_country is null || State.People.Count == 0)
             return;
@@ -138,9 +196,32 @@
         }
     }
 
+    [SupplyParameterFromForm(FormName = "traderepublic")] private string? ImportPerson { get; set; }
+    [SupplyParameterFromForm(FormName = "traderepublic")] private string? ImportName { get; set; }
+    [SupplyParameterFromForm(FormName = "traderepublic")] private IFormFile? ImportFile { get; set; }
+    private string? _importMessage;
+    private bool _importFailed;
+
+    private async Task ImportAsync()
+    {
+        try
+        {
+            using var reader = new StreamReader(ImportFile?.OpenReadStream() ?? Stream.Null);
+            var result = Import.ImportTradeRepublic(new TradeRepublicInput(ImportPerson, await reader.ReadToEndAsync(), ImportName));
+            _importMessage = $"{Format.Count(result.Added, "neue Buchung", "neue Buchungen")}, {result.Updated} schon bekannt."
+                + (result.Skipped.Count == 0 ? "" : $" Nicht übernommen, weil keine Depotbuchung: {string.Join(", ", result.Skipped.Select(s => $"{s.Value} × {s.Key}"))}.");
+        }
+        catch (InputException error)
+        {
+            (_importMessage, _importFailed) = (error.Message, true);
+        }
+    }
+
     private async Task SyncAsync()
     {
         _outcomes = await Sync.RunAsync(_accounts);
+        _depotOutcomes = await Sync.RunDepotsAsync();
         _accounts = Store.GetAccounts();
+        _depots = Store.GetDepots();
     }
 }

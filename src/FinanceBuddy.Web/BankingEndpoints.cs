@@ -23,7 +23,7 @@ public static class BankingEndpoints
         app.MapGet("/callback", CompleteAsync);
 
         app.MapPost("/sync", async (BankingStore store, HouseholdSync sync, CancellationToken ct) =>
-            Describe(await sync.RunAsync(store.GetAccounts(), ct: ct)));
+            Describe(await sync.RunAsync(store.GetAccounts(), ct: ct), await sync.RunDepotsAsync(ct)));
 
         app.MapGet("/accounts", (string? person, BankingStore store, TimeProvider time) => store.GetAccounts()
             .Where(account => person is null || account.Owners.Any(owner => BankingStore.SameName(owner, person)))
@@ -66,15 +66,18 @@ public static class BankingEndpoints
         // Sofort abrufen: Die volle Historie gibt es oft nur kurz nach der Freigabe, bei N26 15 Minuten lang.
         var outcomes = await sync.RunAsync(await linker.CompleteAsync(code, state, ct), afterAuthorization: true, ct);
         if (!ErrorResponses.WantsPage(request))
-            return Describe(outcomes);
+            return Describe(outcomes, []);
 
         var failed = outcomes.Any(o => o.Error is not null);
         return Results.Redirect("/einstellungen/verbindungen?verbunden=" + (failed ? "unvollstaendig" : "ja"));
     }
 
-    private static IResult Describe(IReadOnlyList<SyncOutcome> outcomes) => Results.Json(
+    private static IResult Describe(IReadOnlyList<SyncOutcome> outcomes, IReadOnlyList<DepotOutcome> depots) => Results.Json(
         outcomes.Select(o => o.Error is null
             ? (object)new { o.Account.Id, o.Account.Owners, Bank = o.Account.BankName, o.NewTransactions }
-            : new { o.Account.Id, o.Account.Owners, Bank = o.Account.BankName, o.Error }),
-        statusCode: outcomes.LastOrDefault(o => o.FailureStatus is not null)?.FailureStatus ?? StatusCodes.Status200OK);
+            : new { o.Account.Id, o.Account.Owners, Bank = o.Account.BankName, o.Error })
+            .Concat(depots.Select(d => d.Error is null
+                ? (object)new { Depot = d.Provider, d.Owner, d.Positions }
+                : new { Depot = d.Provider, d.Owner, d.Error })),
+        statusCode: outcomes.Select(o => o.FailureStatus).Concat(depots.Select(d => d.FailureStatus)).LastOrDefault(status => status is not null) ?? StatusCodes.Status200OK);
 }

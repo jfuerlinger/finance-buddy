@@ -1,0 +1,154 @@
+@page "/depots"
+@inject PageState State
+@inject BankingStore Store
+
+<PageHead Title="Depots" Sub="@(State.Person ?? "Ganzer Haushalt")" />
+@if (_depots.Count == 0)
+{
+    <div class="notice">
+        <h2 class="title">Noch kein Depot abgerufen</h2>
+        <p>Sobald ein Depot eingerichtet und abgerufen ist, erscheinen hier Bestände, Werte und Gewinne.</p>
+        <p class="notice__actions"><a class="sf-btn sf-btn--primary" href="/einstellungen/verbindungen">Verbindungen öffnen</a></p>
+    </div>
+}
+else
+{
+    <div class="scroll">
+        @foreach (var depot in _depots)
+        {
+            <section>
+                <PanelHead Label="@depot.Provider" Title="@depot.Owner" Hint="@(depot.HoldingsDay is { } day ? $"Bestand vom {Format.Day(day)}" : null)" />
+                @* Beträge verschiedener Währungen werden nie addiert. *@
+                @foreach (var group in depot.Holdings.GroupBy(h => h.Currency))
+                {
+                    var total = group.Sum(h => h.ValueMinor ?? 0);
+                    <div class="kpis">
+                        <Kpi Label="Wert" Value="@Format.Amount(total, group.Key)" Note="@Format.Count(group.Count(), "Position", "Positionen")" />
+                        <Kpi Label="Gewinn" Value="@Format.Amount(group.Sum(h => h.GainMinor ?? 0), group.Key, plus: true)" Note="@($"Laut {depot.Provider}, für den aktuellen Bestand")" />
+                    </div>
+                    <div class="sf-gridwrap">
+                        <table class="sf-grid body">
+                            <caption class="sr-only">Positionen bei @depot.Provider, @depot.Owner</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col" class="body-strong entries__partner">Position</th>
+                                    <th scope="col" class="body-strong">Bestand</th>
+                                    <th scope="col" class="body-strong">Wert</th>
+                                    <th scope="col" class="body-strong">Gewinn</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var holding in group)
+                                {
+                                    <tr class="is-tall">
+                                        <th scope="row" class="entries__partner">
+                                            <span class="body-strong ellipsis">@holding.Security.Name</span>
+                                            <span class="sf-namecell__meta caption ellipsis">@Meta(holding.Security)</span>
+                                        </th>
+                                        <td>@Format.Quantity(holding.Quantity)</td>
+                                        <td>
+                                            @(holding.ValueMinor is { } value ? Format.Amount(value, holding.Currency) : "–")
+                                            @if (total > 0 && holding.ValueMinor is { } part)
+                                            {
+                                                <span class="sf-cell__sub caption">@Format.Percent((decimal)part / total)</span>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if (holding.GainMinor is { } gain)
+                                            {
+                                                <AmountText Minor="gain" Currency="@holding.Currency" Highlight="true" />
+                                            }
+                                            else
+                                            {
+                                                @:–
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                @if (depot.Holdings.Count == 0)
+                {
+                    <p class="empty">@(depot.HoldingsDay is null ? "Bisher gibt es nur Buchungen, noch keinen gemeldeten Bestand." : "Dieses Depot ist leer.")</p>
+                }
+                @if (_entries[depot.Id] is { Count: > 0 } entries)
+                {
+                    <PanelHead Label="Letzte Buchungen" />
+                    <div class="sf-gridwrap">
+                        <table class="sf-grid body">
+                            <caption class="sr-only">Letzte Buchungen bei @depot.Provider, @depot.Owner</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col" class="body-strong entries__partner">Buchung</th>
+                                    <th scope="col" class="body-strong">Stück</th>
+                                    <th scope="col" class="body-strong">Betrag</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var entry in entries)
+                                {
+                                    <tr class="is-tall">
+                                        <th scope="row" class="entries__partner">
+                                            <span class="body-strong ellipsis">@(entry.Security?.Name ?? entry.Note ?? EntryKind(entry.Kind))</span>
+                                            <span class="sf-namecell__meta caption ellipsis">@EntryKind(entry.Kind) · @Format.Day(entry.Day)</span>
+                                        </th>
+                                        <td>@(entry.Quantity is { } quantity ? Format.Quantity(quantity) : "–")</td>
+                                        <td>@Format.Amount(entry.AmountMinor, entry.Currency)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+            <Gap />
+        }
+    </div>
+}
+
+@code {
+    private IReadOnlyList<StoredDepot> _depots = [];
+
+    private Dictionary<long, IReadOnlyList<DepotEntry>> _entries = [];
+
+    protected override void OnInitialized()
+    {
+        _depots = [.. Store.GetDepots().Where(d => State.Person is null || BankingStore.SameName(d.Owner, State.Person))];
+        _entries = _depots.ToDictionary(d => d.Id, d => Store.GetDepotEntries(d.Id, limit: 20));
+    }
+
+    private static string EntryKind(string kind) => kind switch
+    {
+        "BUY" => "Kauf",
+        "SELL" => "Verkauf",
+        "DIVIDEND" => "Dividende",
+        "INTEREST" => "Zinsen",
+        "FEE" => "Gebühr",
+        "TAX" => "Steuer",
+        "TRANSFER_IN" => "Einbuchung",
+        "TRANSFER_OUT" => "Ausbuchung",
+        _ => kind,
+    };
+
+    private static string Meta(Security security) =>
+        string.Join(" · ", new[] { Kind(security.Kind), security.Symbol, security.Isin }.Where(part => part is not null));
+
+    // Bitpanda dokumentiert seine Arten nicht. Unbekannte erscheinen so, wie der Anbieter sie nennt.
+    private static string Kind(string kind) => kind.ToUpperInvariant() switch
+    {
+        Security.Cash => "Guthaben",
+        "CRYPTO" => "Kryptowert",
+        "METAL" or "COMMODITY" => "Rohstoff",
+        "STOCK" => "Aktie",
+        "ETF" => "ETF",
+        "ETC" => "ETC",
+        "FUND" => "Fonds",
+        "BOND" => "Anleihe",
+        "CERTIFICATE" => "Zertifikat",
+        "INDEX" => "Krypto-Index",
+        "OTHER" => "Sonstiges",
+        _ => kind,
+    };
+}
