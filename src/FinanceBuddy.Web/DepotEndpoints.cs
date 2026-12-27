@@ -4,7 +4,7 @@ using FinanceBuddy.Banking.Depots;
 namespace FinanceBuddy.Web;
 
 /// <summary>
-/// Depots lesen und einpflegen. Jede neue Adresse braucht einen Eintrag in Operations.cs der CLI, das prüft ein Test.
+/// Depots lesen und einpflegen. Jede neue Adresse braucht einen Eintrag in Operations.cs in FinanceBuddy.Tools, das prüft ein Test.
 /// </summary>
 public static class DepotEndpoints
 {

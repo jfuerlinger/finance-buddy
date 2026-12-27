@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
+  </ItemGroup>
+
+</Project>

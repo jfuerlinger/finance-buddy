@@ -4,10 +4,12 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <!-- JwtBearer bringt 10.0.2 mit, darin steckt GHSA-jhxf-6qff-p2jg. Entfernen, sobald es selbst eine behobene Version nutzt. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\FinanceBuddy.Banking\FinanceBuddy.Banking.csproj" />
+    <ProjectReference Include="..\FinanceBuddy.Tools\FinanceBuddy.Tools.csproj" />
   </ItemGroup>
 
 </Project>

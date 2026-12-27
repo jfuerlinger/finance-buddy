@@ -3,9 +3,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FinanceBuddy.Cli;
+using FinanceBuddy.Tools;
+using FinanceBuddy.Web;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -23,7 +27,14 @@ public sealed class CliAndMcpTests : IDisposable
     public CliAndMcpTests() => _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
         .UseSetting("Storage:Folder", _folder.Path)
         .UseSetting("ConnectionStrings:financebuddy", _database.ConnectionString)
-        .UseSetting("EnableBanking:UseDemoBank", "true"));
+        .UseSetting("EnableBanking:UseDemoBank", "true")
+        .ConfigureTestServices(services => services.AddSingleton<OwnApi, OwnTestApi>()));
+
+    /// <summary>Der Testserver hat keine Adresse im Netz.</summary>
+    internal sealed class OwnTestApi(IServer server) : OwnApi(server)
+    {
+        protected override (HttpMessageHandler Handler, Uri Address) Target { get; } = (((TestServer)server).CreateHandler(), new Uri("https://localhost:7443"));
+    }
 
     public void Dispose()
     {
@@ -57,7 +68,7 @@ public sealed class CliAndMcpTests : IDisposable
             .Where(e => e.Metadata.GetMetadata<System.Reflection.MethodInfo>() is not null)
             .SelectMany(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
                 .Select(method => $"{method} {Regex.Replace("/" + e.RoutePattern.RawText!.TrimStart('/'), ":long", "")}"))
-            .Where(route => route != "GET /callback")
+            .Where(route => route != "GET /callback" && !route.EndsWith(" " + McpEndpoint.Path))
             .Order();
 
         Assert.Equal(api, Operations.All.Select(o => $"{o.Method} {o.Path}").Order());
@@ -145,23 +156,17 @@ public sealed class CliAndMcpTests : IDisposable
     public async Task Bedienfehler_haben_einen_eigenen_Rueckgabewert(int expected, params string[] args) =>
         Assert.Equal(expected, (await RunAsync(null, args)).Code);
 
-    [Theory]
-    [InlineData("http://finance.example", null, null)]
-    [InlineData("https://finance.example", "id", null)]
-    public void Unsichere_oder_halbe_Einstellungen_werden_abgelehnt(string url, string? id, string? secret) =>
-        Assert.Throws<CliException>(() => ApiClient.FromEnvironment(name => name switch
-        {
-            "FINANCE_BUDDY_URL" => url,
-            "FINANCE_BUDDY_ACCESS_CLIENT_ID" => id,
-            _ => secret,
-        }));
+    [Fact]
+    public void Unsichere_Adressen_werden_abgelehnt() =>
+        Assert.Throws<ToolException>(() => Settings.FromEnvironment(_ => "http://finance.example"));
 
     [Fact]
     public async Task MCP_bietet_alle_Werkzeuge_und_pflegt_Depotdaten_ein()
     {
         var (toServer, toClient) = (new Pipe(), new Pipe());
-        await using var server = McpServer.Create(
-            new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), FinanceBuddy.Cli.Mcp.CreateOptions(Api()));
+        var options = new McpServerOptions();
+        FinanceBuddy.Tools.Mcp.Configure(options, Api(), Operations.All);
+        await using var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()), options);
         _ = server.RunAsync();
         await using var client = await McpClient.CreateAsync(new StreamClientTransport(toServer.Writer.AsStream(), toClient.Reader.AsStream()));
 
@@ -185,6 +190,27 @@ public sealed class CliAndMcpTests : IDisposable
 
         ValueTask<CallToolResult> CallAsync(string name, Dictionary<string, object?> arguments) => client.CallToolAsync(name, arguments);
         static string Text(CallToolResult result) => Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+    }
+
+    [Fact]
+    public async Task MCP_im_Netz_bietet_dieselben_Werkzeuge_liest_aber_keine_Dateien()
+    {
+        await using var client = await McpClient.CreateAsync(new HttpClientTransport(
+            new() { Endpoint = new Uri("https://localhost:7443" + McpEndpoint.Path), TransportMode = HttpTransportMode.StreamableHttp },
+            _factory.CreateClient(new() { AllowAutoRedirect = false })));
+
+        var tools = await client.ListToolsAsync();
+        Assert.Equal(Operations.All.Select(o => o.ToolName), tools.Select(t => t.Name));
+        Assert.DoesNotContain(tools, t => t.JsonSchema.GetProperty("properties").TryGetProperty("file", out _));
+
+        var csv = TradeRepublicCsvTests.Csv(TradeRepublicCsvTests.Buy);
+        var saved = await client.CallToolAsync("import_trade_republic", new Dictionary<string, object?> { ["person"] = "Ben", ["csv"] = csv });
+        Assert.Contains("\"added\": 1", Assert.IsType<TextContentBlock>(Assert.Single(saved.Content)).Text);
+
+        var path = _folder.File("export.csv");
+        await File.WriteAllTextAsync(path, csv);
+        var refused = await client.CallToolAsync("import_trade_republic", new Dictionary<string, object?> { ["person"] = "Ben", ["file"] = path });
+        Assert.True(refused.IsError);
     }
 
     [Fact]

@@ -3,6 +3,7 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /repo
 COPY global.json Directory.Build.props ./
 COPY src/FinanceBuddy.Banking/ src/FinanceBuddy.Banking/
+COPY src/FinanceBuddy.Tools/ src/FinanceBuddy.Tools/
 COPY src/FinanceBuddy.Web/ src/FinanceBuddy.Web/
 RUN dotnet publish src/FinanceBuddy.Web/FinanceBuddy.Web.csproj -c Release -o /app
 

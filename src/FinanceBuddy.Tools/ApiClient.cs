@@ -4,35 +4,16 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace FinanceBuddy.Cli;
+namespace FinanceBuddy.Tools;
 
 /// <summary>Erwartbarer Fehler, die Meldung ist für Menschen und Agenten gedacht.</summary>
-public sealed class CliException(string message) : Exception(message);
+public sealed class ToolException(string message) : Exception(message);
 
-/// <summary>Führt eine Funktion über die API aus. CLI und MCP-Server verwenden beide nur diesen Weg.</summary>
+/// <summary>Führt eine Funktion über die API aus. CLI und beide MCP-Server verwenden nur diesen Weg.</summary>
 /// <param name="http">Darf Weiterleitungen nicht selbst folgen, sonst ginge die Adresse der Bank verloren.</param>
 public sealed class ApiClient(HttpClient http)
 {
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-
-    public static ApiClient FromEnvironment(Func<string, string?> read)
-    {
-        var address = read("FINANCE_BUDDY_URL") is { Length: > 0 } url ? url : "https://localhost:7443";
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
-            throw new CliException("FINANCE_BUDDY_URL muss mit https:// beginnen.");
-
-        var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = uri, Timeout = TimeSpan.FromMinutes(5) };
-        var (id, secret) = (read("FINANCE_BUDDY_ACCESS_CLIENT_ID"), read("FINANCE_BUDDY_ACCESS_CLIENT_SECRET"));
-        if (string.IsNullOrEmpty(id) != string.IsNullOrEmpty(secret))
-            throw new CliException("FINANCE_BUDDY_ACCESS_CLIENT_ID und FINANCE_BUDDY_ACCESS_CLIENT_SECRET gehören zusammen, eines davon fehlt.");
-        if (!string.IsNullOrEmpty(id))
-        {
-            http.DefaultRequestHeaders.Add("CF-Access-Client-Id", id);
-            http.DefaultRequestHeaders.Add("CF-Access-Client-Secret", secret);
-        }
-
-        return new ApiClient(http);
-    }
 
     /// <returns>Antwort der API als lesbares JSON.</returns>
     public async Task<string> RunAsync(Operation operation, JsonObject arguments, CancellationToken ct = default)
@@ -45,11 +26,11 @@ public sealed class ApiClient(HttpClient http)
         }
         catch (HttpRequestException error)
         {
-            throw new CliException($"Finance Buddy ist unter {http.BaseAddress} nicht erreichbar: {error.Message}");
+            throw new ToolException($"Finance Buddy ist unter {http.BaseAddress} nicht erreichbar: {error.Message}");
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new CliException("Finance Buddy hat nicht rechtzeitig geantwortet.");
+            throw new ToolException("Finance Buddy hat nicht rechtzeitig geantwortet.");
         }
 
         using (response)
@@ -57,15 +38,15 @@ public sealed class ApiClient(HttpClient http)
             var target = response.Headers.Location;
             if (target is { IsAbsoluteUri: true } && target.Host.EndsWith(".cloudflareaccess.com", StringComparison.OrdinalIgnoreCase)
                 || response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new CliException("Cloudflare Access lässt die Anfrage nicht durch. Dienst-Token und Richtlinie prüfen, siehe docs/cli-und-mcp.md.");
+                throw new ToolException("Die Anfrage ist nicht angemeldet. Bitte „finance-buddy login“ ausführen, siehe docs/cli-und-mcp.md.");
             if (operation.Name == "connect" && target is not null)
                 return new JsonObject { ["url"] = target.ToString() }.ToJsonString(Readable);
 
             var body = Parse(await response.Content.ReadAsStringAsync(ct));
             if (body is null)
-                throw new CliException($"Unter {http.BaseAddress} antwortet kein passender Finance Buddy (Status {(int)response.StatusCode}).");
+                throw new ToolException($"Unter {http.BaseAddress} antwortet kein passender Finance Buddy (Status {(int)response.StatusCode}).");
             if (!response.IsSuccessStatusCode)
-                throw new CliException((body as JsonObject)?["error"]?.ToString() ?? body.ToJsonString(Readable));
+                throw new ToolException((body as JsonObject)?["error"]?.ToString() ?? body.ToJsonString(Readable));
             return body.ToJsonString(Readable);
         }
     }
@@ -73,9 +54,9 @@ public sealed class ApiClient(HttpClient http)
     private static async Task<HttpRequestMessage> CreateRequestAsync(Operation operation, JsonObject arguments, CancellationToken ct)
     {
         if (arguments.FirstOrDefault(a => operation.Parameters.All(p => p.Name != a.Key)) is { Key: { } unknown })
-            throw new CliException($"{operation.Name} kennt die Angabe {unknown} nicht.");
+            throw new ToolException($"{operation.Name} kennt die Angabe {unknown} nicht.");
         if (operation.Parameters.FirstOrDefault(p => p.Required && arguments[p.Name] is null) is { } missing)
-            throw new CliException($"Für {operation.Name} fehlt die Angabe {missing.Name}.");
+            throw new ToolException($"Für {operation.Name} fehlt die Angabe {missing.Name}.");
 
         var path = operation.Path;
         var rest = new JsonObject();
@@ -89,7 +70,7 @@ public sealed class ApiClient(HttpClient http)
             else if (long.TryParse(value!.ToString(), out var id)) // Alle Platzhalter sind Kennungen.
                 path = path.Replace(placeholder, id.ToString());
             else
-                throw new CliException($"{name} muss eine ganze Zahl sein.");
+                throw new ToolException($"{name} muss eine ganze Zahl sein.");
         }
 
         if (operation.Method == HttpMethod.Get && rest.Count > 0)
@@ -105,14 +86,14 @@ public sealed class ApiClient(HttpClient http)
     {
         // Ein Agent soll hier nicht versehentlich andere Dateien wie Schlüssel übertragen.
         if (!path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
-            throw new CliException($"{path} ist keine CSV-Datei.");
+            throw new ToolException($"{path} ist keine CSV-Datei.");
         try
         {
             return await File.ReadAllTextAsync(path, ct);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            throw new CliException($"{path} lässt sich nicht lesen: {error.Message}");
+            throw new ToolException($"{path} lässt sich nicht lesen: {error.Message}");
         }
     }
 

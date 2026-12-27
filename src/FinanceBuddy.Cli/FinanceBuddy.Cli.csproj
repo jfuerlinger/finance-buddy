@@ -6,11 +6,11 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>finance-buddy</ToolCommandName>
     <PackageId>FinanceBuddy.Cli</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
+    <ProjectReference Include="..\FinanceBuddy.Tools\FinanceBuddy.Tools.csproj" />
   </ItemGroup>
 
 </Project>

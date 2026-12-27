@@ -4,7 +4,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
-namespace FinanceBuddy.Cli;
+namespace FinanceBuddy.Tools;
 
 /// <summary>Bietet jede Funktion der API als MCP-Werkzeug an.</summary>
 public static class Mcp
@@ -20,18 +20,16 @@ public static class Mcp
         Bankkonten kommen über sync und lassen sich nicht einpflegen.
         """;
 
-    public static McpServerOptions CreateOptions(ApiClient api)
+    /// <param name="operations">Funktionen aus <see cref="Operations.All"/>, für den Server im Netz ohne Zugriff auf Dateien.</param>
+    public static void Configure(McpServerOptions options, ApiClient api, IReadOnlyList<Operation> operations)
     {
-        var options = new McpServerOptions
-        {
-            ServerInfo = new Implementation { Name = "finance-buddy", Version = "1.0.0" },
-            ServerInstructions = Instructions,
-            Capabilities = new ServerCapabilities { Tools = new ToolsCapability() },
-        };
-        options.Handlers.ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = [.. Operations.All.Select(Describe)] });
+        options.ServerInfo = new Implementation { Name = "finance-buddy", Version = "1.1.0" };
+        options.ServerInstructions = Instructions;
+        options.Capabilities = new ServerCapabilities { Tools = new ToolsCapability() };
+        options.Handlers.ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = [.. operations.Select(Describe)] });
         options.Handlers.CallToolHandler = async (request, ct) =>
         {
-            var operation = Operations.All.FirstOrDefault(o => o.ToolName == request.Params.Name)
+            var operation = operations.FirstOrDefault(o => o.ToolName == request.Params.Name)
                 ?? throw new McpProtocolException($"Unbekanntes Werkzeug: {request.Params.Name}", McpErrorCode.InvalidParams);
             try
             {
@@ -39,20 +37,12 @@ public static class Mcp
                     .Select(a => KeyValuePair.Create(a.Key, JsonSerializer.SerializeToNode(a.Value))));
                 return Result(await api.RunAsync(operation, arguments, ct));
             }
-            catch (CliException error)
+            catch (ToolException error)
             {
                 // Als Ergebnis statt als Protokollfehler, damit der Agent die Meldung liest und die Eingabe berichtigt.
                 return Result(error.Message, isError: true);
             }
         };
-        return options;
-    }
-
-    public static async Task RunAsync(ApiClient api, CancellationToken ct)
-    {
-        await using var transport = new StdioServerTransport("finance-buddy");
-        await using var server = McpServer.Create(transport, CreateOptions(api));
-        await server.RunAsync(ct);
     }
 
     private static CallToolResult Result(string text, bool isError = false) =>

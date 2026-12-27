@@ -71,8 +71,9 @@ Wähle bei einem Umsatz eine Kategorie, und ähnliche Umsätze übernehmen sie s
 | Projekt | Aufgabe |
 |---|---|
 | `src/FinanceBuddy.AppHost` | Aspire: startet lokal alles und beschreibt den Betrieb |
-| `src/FinanceBuddy.Web` | ASP.NET-Core-Anwendung: Oberfläche, Rückleitung der Bank, täglicher Abruf |
-| `src/FinanceBuddy.Cli` | Kommandozeile und MCP-Server mit allen Funktionen der API, siehe [Anleitung](docs/cli-und-mcp.md) |
+| `src/FinanceBuddy.Web` | ASP.NET-Core-Anwendung: Oberfläche, API, MCP-Server unter `/mcp`, Rückleitung der Bank, täglicher Abruf |
+| `src/FinanceBuddy.Tools` | Liste aller Funktionen der API, gemeinsam für CLI und MCP-Server |
+| `src/FinanceBuddy.Cli` | Kommandozeile mit Anmeldung per OAuth 2 und MCP-Server für das eigene Gerät, siehe [Anleitung](docs/cli-und-mcp.md) |
 | `src/FinanceBuddy.Banking` | Clients für Enable Banking und Bitpanda, CSV-Import, Abruflogik, Speicherung |
 | `tests/FinanceBuddy.Banking.Tests` | Tests mit erfundenen Daten |
 
@@ -80,7 +81,7 @@ Aspire 17 verlangt für den AppHost mindestens .NET 10, das Paket [`Aspire.Hosti
 
 ## Architektur
 
-Eine Hauptanwendung mit klar getrennten Modulen. CLI und MCP-Server laufen auf dem eigenen Gerät und nutzen nur die API.
+Eine Hauptanwendung mit klar getrennten Modulen. CLI und MCP-Server nutzen nur die API.
 
 ```mermaid
 flowchart LR
@@ -99,7 +100,7 @@ flowchart LR
         Bank --> DB
         Price --> DB
         Depot --> DB
-        Proxy --> ImportApi["API"]
+        Proxy --> ImportApi["API und MCP-Server"]
         ImportApi --> DB
         App -. "Logs, Traces" .-> Dash["Aspire-Dashboard"]
     end
@@ -107,8 +108,7 @@ flowchart LR
     EB --> Banks["Banken"]
     Price --> Quotes["Anbieter für Kursdaten"]
     Depot --> Api["Schnittstelle von Bitpanda"]
-    Agent["Agent"] --> Mcp["finance-buddy (CLI und MCP)"]
-    Mcp --> CF
+    Agent["Agent oder CLI"] -- "OAuth 2" --> CF
 ```
 
 ### Konten über Enable Banking
@@ -270,6 +270,7 @@ Ohne die beiden `CloudflareAccess`-Werte startet die Anwendung nur in der Entwic
 
 - **Tunnel:** `cloudflared` baut die Verbindung von innen auf und leitet an den Reverse Proxy weiter. Die Anwendung veröffentlicht keinen eigenen Port.
 - **Anmeldung:** Cloudflare Access lässt nur die eingetragenen E-Mail-Adressen der Haushaltsmitglieder zu. Die Anwendung prüft zusätzlich bei jeder Anfrage das Token im Header `Cf-Access-Jwt-Assertion` auf [Signatur, Aussteller, Ablauf und AUD](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Ohne gültiges Token gibt es keine Daten, auch nicht im Heimnetz.
+- **CLI und MCP:** Sie melden sich per OAuth 2 an, mit [Managed OAuth](docs/cli-und-mcp.md#cloudflare-einmalig-einrichten) von Cloudflare Access und denselben Regeln wie auf der Webseite. Die Anwendung gibt selbst keine Tokens aus.
 - **Rückleitung der Bank:** Sie geht an die öffentliche Adresse hinter Access und muss in Enable Banking eingetragen sein. Das Access-Cookie darf nicht auf `SameSite=Strict` stehen, weil die Weiterleitung von einer fremden Seite kommt. `state` wird bei jedem Rücksprung geprüft.
 - **Cloudflare sieht mit:** Cloudflare beendet die TLS-Verbindung und kann den Inhalt der Seiten technisch einsehen. Das ist der Preis für diesen Zugang.
 - **Aspire-Dashboard:** nur im internen Netz, nie über den Tunnel, da es Logs und Traces zeigt.
