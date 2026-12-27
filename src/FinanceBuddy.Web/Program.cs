@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using FinanceBuddy.Banking;
 using FinanceBuddy.Banking.Demo;
+using FinanceBuddy.Banking.Depots;
 using FinanceBuddy.Web;
 using FinanceBuddy.Web.Components;
 
@@ -33,8 +34,24 @@ builder.Services.AddSingleton<Func<string, EnableBankingClient>>(services =>
 });
 builder.Services.AddSingleton<AccountLinker>();
 builder.Services.AddSingleton<AccountSync>();
+builder.Services.AddSingleton<Func<string, BitpandaClient>>(services =>
+{
+    var settings = services.GetRequiredService<BankingSettings>();
+    // Der Schlüssel gehört zur Anfrage, nicht zur Verbindung. Deshalb genügt ein HttpClient für alle Personen.
+    var http = new HttpClient(settings.UseDemoBank
+        ? new DemoBitpandaHandler()
+        : new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AllowAutoRedirect = false })
+    {
+        BaseAddress = new Uri("https://api.public.bitpanda.com"),
+    };
+    return person => new BitpandaClient(http, settings.UseDemoBank ? () => "demo" : () => settings.ReadBitpandaKey(person));
+});
+builder.Services.AddSingleton<DepotSync>();
+builder.Services.AddSingleton<DepotImport>();
 builder.Services.AddSingleton<HouseholdSync>();
 builder.Services.AddScoped<PageState>();
+// Unlesbare Eingaben beantwortet überall ErrorResponses, nicht nur in der Entwicklung.
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 // Die Seiten entstehen vollständig am Server, ohne dauerhafte Verbindung zum Browser.
 builder.Services.AddRazorComponents();
 
@@ -44,6 +61,7 @@ app.Use(ErrorResponses.Handle);
 app.UseStatusCodePagesWithReExecute("/nicht-gefunden");
 app.MapStaticAssets();
 app.MapBankingEndpoints();
+app.MapDepotEndpoints();
 app.MapRazorComponents<App>();
 app.Run();
 

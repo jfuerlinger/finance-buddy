@@ -86,6 +86,23 @@ public sealed record BankingSettings(
         return new TokenFactory(applicationId, File.ReadAllText(path), time).Create();
     }
 
+    /// <summary>Datei mit dem Bitpanda-Schlüssel einer Person. Gibt es sie, ist das Depot eingerichtet.</summary>
+    public string BitpandaKeyPath(string person) => Path.Combine(Folder, $"bitpanda-{person}.key");
+
+    /// <summary>Personen mit eingerichtetem Bitpanda-Zugang.</summary>
+    public IReadOnlyList<string> BitpandaOwners =>
+        [.. People.Select(p => p.Name).Where(name => UseDemoBank ? name == DemoBitpandaHandler.Owner : File.Exists(BitpandaKeyPath(name)))];
+
+    public string ReadBitpandaKey(string person)
+    {
+        var path = BitpandaKeyPath(person);
+        var key = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+        // Ein Zeilenumbruch oder Leerzeichen mitten im Schlüssel wäre im Header ungültig.
+        return key.Length > 0 && key.All(c => c is > ' ' and <= '~')
+            ? key
+            : throw new SettingsException($"Unter {path} liegt kein brauchbarer Bitpanda-Schlüssel. Siehe docs/bitpanda.md.");
+    }
+
     private static string? Value(IConfiguration configuration, string key) =>
         configuration[key] is { Length: > 0 } value ? value : null;
 }

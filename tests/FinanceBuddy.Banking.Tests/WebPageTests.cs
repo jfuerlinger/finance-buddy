@@ -39,11 +39,25 @@ public sealed class WebPageTests : IDisposable
     [InlineData("/")]
     [InlineData("/umsaetze")]
     [InlineData("/auswertung")]
+    [InlineData("/depots")]
     [InlineData("/einstellungen/verbindungen")]
     [InlineData("/einstellungen/kategorien")]
     [InlineData("/einstellungen/darstellung")]
     public async Task Jede_Seite_erscheint_auch_ohne_Konto(string path) =>
         Assert.Contains("<h1", await ReadAsync(path));
+
+    [Fact]
+    public async Task Ein_Fehler_mitten_in_der_Seite_wird_erklaert()
+    {
+        using var factory = _factory.WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:financebuddy", ""));
+        using var browser = factory.CreateClient();
+        browser.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+
+        var response = await browser.GetAsync("/depots");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("ConnectionStrings:financebuddy fehlt", await response.Content.ReadAsStringAsync());
+    }
 
     [Fact]
     public async Task Nach_der_Freigabe_geht_es_zu_den_Verbindungen()
@@ -165,6 +179,49 @@ public sealed class WebPageTests : IDisposable
 
         async Task<string> ReadPostAsync(string path, params (string, string)[] fields) =>
             WebUtility.HtmlDecode(await (await PostAsync(path, fields)).Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Depots_lassen_sich_ohne_Bankkonto_abrufen()
+    {
+        Assert.Contains("Noch kein Depot", await ReadAsync("/depots"));
+
+        var result = WebUtility.HtmlDecode(await (await PostAsync("/einstellungen/verbindungen", ("_handler", "abrufen"))).Content.ReadAsStringAsync());
+
+        Assert.Contains("Bitpanda Anna: 5 Positionen.", result);
+        var page = await ReadAsync("/depots");
+        Assert.Contains("6852,90\u00a0€", page);
+        Assert.Contains("0,04215", page);
+        Assert.Contains("Kryptowert · BTC", page);
+        Assert.DoesNotContain("Demo Verkauft", page);
+        Assert.Contains("Noch kein Depot", await ReadAsync("/depots?person=Ben"));
+    }
+
+    [Fact]
+    public async Task CSV_von_Trade_Republic_laesst_sich_hochladen()
+    {
+        var csv = TradeRepublicCsvTests.Csv(TradeRepublicCsvTests.Buy, TradeRepublicCsvTests.Row("c", "CASH", "CARD_TRANSACTION", amount: "-5"));
+
+        Assert.Contains("1 neue Buchung, 0 schon bekannt. Nicht übernommen, weil keine Depotbuchung: 1 × CARD_TRANSACTION.", await UploadAsync(csv));
+        Assert.Contains("0 neue Buchungen, 1 schon bekannt.", await UploadAsync(csv));
+        Assert.Contains("kein Transaktionsexport", await UploadAsync("a,b\n1,2"));
+        var page = await ReadAsync("/depots");
+        Assert.Contains("Demo AG", page);
+        Assert.Contains("−123,55\u00a0€", page);
+
+        async Task<string> UploadAsync(string content)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/einstellungen/verbindungen")
+            {
+                Content = new MultipartFormDataContent
+                {
+                    { new StringContent("traderepublic"), "_handler" }, { new StringContent("Anna"), "ImportPerson" },
+                    { new StringContent("Trade Republic"), "ImportName" }, { new StringContent(content), "ImportFile", "export.csv" },
+                },
+            };
+            request.Headers.Add("Sec-Fetch-Site", "same-origin");
+            return WebUtility.HtmlDecode(await (await _browser.SendAsync(request)).Content.ReadAsStringAsync());
+        }
     }
 
     [Theory]

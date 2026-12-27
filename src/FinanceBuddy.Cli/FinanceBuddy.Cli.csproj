@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>finance-buddy</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>finance-buddy</ToolCommandName>
+    <PackageId>FinanceBuddy.Cli</PackageId>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
+  </ItemGroup>
+
+</Project>

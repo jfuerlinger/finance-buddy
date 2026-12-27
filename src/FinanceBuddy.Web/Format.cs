@@ -27,6 +27,9 @@ public static class Format
             ? value.ToString("F0", Culture)
             : "0";
 
+    /// <summary>Stückzahl mit höchstens acht Nachkommastellen, wie bei Kryptowerten üblich.</summary>
+    public static string Quantity(decimal quantity) => quantity.ToString("0.########", Culture);
+
     public static string Percent(decimal? share) => share is { } value ? value.ToString("P0", Culture) : "–";
 
     public static string Count(int count, string one, string many) => $"{count.ToString(Culture)} {(count == 1 ? one : many)}";
